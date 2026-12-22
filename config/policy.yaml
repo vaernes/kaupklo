@@ -1,0 +1,50 @@
+# READ-ONLY Broker Policy & Execution Mode (enforced exclusively by nordnet-guard)
+# Mount this file read-only (:ro) into the nordnet-guard container.
+
+# Execution mode options:
+#   "shadow"           -> Read-only + Honest Outcome Ledger; all order tools blocked.
+#   "guarded_approval" -> Default. Enforces allowlist, LIMIT-only, caps, and manual approval.
+#   "direct_llm"       -> Opt-in autonomous mode. Requires direct_llm.confirm_opt_in: true.
+execution_mode: "guarded_approval"
+
+kill_switch_file: /data/KILL_SWITCH
+
+# --- Standard limits (enforced in guarded_approval mode) ---
+max_order_nok: 5000
+max_orders_per_day: 3
+max_price_deviation_pct: 2.0
+allowed_order_types:
+  - LIMIT
+
+# Explicit Oslo Børs allowlist (use exact ticker format expected by Nordnet MCP)
+allowed_tickers:
+  - EQNR
+  - DNB
+  - KOG
+  - MOWI
+  - ORK
+  - TEL
+
+# --- Direct LLM Execution mode settings ---
+# Used ONLY when execution_mode == "direct_llm".
+# Keeps KILL_SWITCH, audit.jsonl, and broker token isolation active.
+direct_llm:
+  confirm_opt_in: false          # Must be explicitly set to true to unlock direct_llm
+  bypass_allowlist: true         # Let the LLM pick any equity symbol supported by the broker
+  bypass_order_type: true        # Allow MARKET or LIMIT orders
+  max_order_nok: null            # Optional outer safety ceiling in NOK (null = rely on broker account balance)
+  max_orders_per_day: 20         # Optional daily rate ceiling (null = unlimited)
+
+# --- Honest Outcome Ledger modeled cost assumptions (Nordnet Norway, Dec 2026) ---
+cost_model:
+  fee_class: "mini"              # "mini" (0.15%, min 29 NOK) or "normal" (0.049%, min 79 NOK)
+  slippage_bps_per_side: 5.0     # Modeled execution slippage per side (basis points)
+
+# Default-deny tool lists: only tools listed below are visible or callable through the proxy
+read_only_tools:
+  - get_positions
+  - get_account_balance
+  - get_quote
+
+order_tools:
+  - place_order

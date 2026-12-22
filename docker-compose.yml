@@ -1,0 +1,65 @@
+services:
+  # Isolated FastMCP Broker Proxy — ONLY container holding Nordnet MCP credentials
+  nordnet-guard:
+    build:
+      context: .
+      dockerfile: Dockerfile.proxy
+    container_name: kaupklo-nordnet-guard
+    restart: unless-stopped
+    environment:
+      - POLICY_PATH=/config/policy.yaml
+      - AUDIT_PATH=/data/audit.jsonl
+      - NORDNET_MCP_URL=${NORDNET_MCP_URL}
+      - NORDNET_MCP_TOKEN=${NORDNET_MCP_TOKEN}
+      - PROXY_TRANSPORT=http
+      - PROXY_HOST=0.0.0.0
+      - PROXY_PORT=8001
+    volumes:
+      - ./config/policy.yaml:/config/policy.yaml:ro
+      - ./data/proxy:/data
+    networks:
+      - broker_internal
+      - broker_egress
+
+  # Trading Gateway Daemon + Web Control UI + Dual Agents + Quant Engine + Outcome Ledger
+  # Holds NO Nordnet credentials; communicates with Nordnet only via nordnet-guard
+  kaupklo-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.gateway
+    container_name: kaupklo-gateway
+    restart: unless-stopped
+    depends_on:
+      - nordnet-guard
+    ports:
+      # Localhost ONLY — access remotely via Tailscale or SSH tunnel
+      - "127.0.0.1:8000:8000"
+    environment:
+      - PROVIDERS_PATH=/config/providers.yaml
+      - POLICY_SUMMARY_PATH=/config/policy.yaml
+      - WORKSPACE_DIR=/workspace
+      - LEDGER_DB_PATH=/gateway-data/outcome_ledger.sqlite
+      - PROXY_MCP_URL=http://nordnet-guard:8001/mcp
+      - AUDIT_READONLY_PATH=/proxy-data/audit.jsonl
+      - KILL_SWITCH_PATH=/proxy-data/KILL_SWITCH
+      - NOTIFIER_BACKEND=noop
+      - MISTRAL_API_KEY=${MISTRAL_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OLLAMA_DUMMY_KEY=${OLLAMA_DUMMY_KEY:-ollama}
+      - LITELLM_API_KEY=${LITELLM_API_KEY:-}
+    volumes:
+      - ./config/providers.yaml:/config/providers.yaml:ro
+      - ./config/policy.yaml:/config/policy.yaml:ro
+      - ./workspace:/workspace
+      - ./data/gateway:/gateway-data
+      - ./data/proxy:/proxy-data
+    networks:
+      - broker_internal
+      - gateway_egress
+
+networks:
+  broker_internal:
+    internal: true
+  broker_egress: {}
+  gateway_egress: {}

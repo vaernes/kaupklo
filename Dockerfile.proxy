@@ -1,0 +1,11 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+COPY pyproject.toml ./
+RUN pip install --no-cache-dir fastmcp pyyaml
+
+COPY src/__init__.py ./src/__init__.py
+COPY src/proxy ./src/proxy
+
+USER nobody
+CMD ["python", "-m", "src.proxy.nordnet_guard"]

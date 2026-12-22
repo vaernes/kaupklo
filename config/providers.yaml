@@ -1,0 +1,34 @@
+# OpenAI-Compatible Provider Registry
+# Every LLM endpoint speaks standard /v1/chat/completions.
+# Swap providers or models here (or from the GUI dropdown) with zero code changes.
+
+providers:
+  mistral_cloud:
+    base_url: "https://api.mistral.ai/v1"
+    api_key_env: "MISTRAL_API_KEY"
+  local_ollama:
+    base_url: "http://host.docker.internal:11434/v1"
+    api_key_env: "OLLAMA_DUMMY_KEY"
+  gemini_compat:
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
+    api_key_env: "GEMINI_API_KEY"
+  openai_direct:
+    base_url: "https://api.openai.com/v1"
+    api_key_env: "OPENAI_API_KEY"
+  litellm_gateway:
+    base_url: "http://127.0.0.1:4000/v1"
+    api_key_env: "LITELLM_API_KEY"
+
+agent_models:
+  market_scout:
+    provider: "mistral_cloud"
+    model: "mistral-5-nano-preview"
+    temperature: 0.1
+  trade_manager:
+    provider: "mistral_cloud"
+    model: "mistral-5-flash-preview"
+    temperature: 0.0
+  direct_trader:
+    provider: "mistral_cloud"
+    model: "mistral-5-flash-preview"
+    temperature: 0.2

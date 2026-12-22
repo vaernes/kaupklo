@@ -1,0 +1,35 @@
+# Secrets & local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Runtime state, ledger & logs
+data/
+*.sqlite
+*.sqlite3
+*.db
+audit.jsonl
+KILL_SWITCH
+
+# Generated daily market snapshots & charts (keep folder structure)
+workspace/runs/*
+!workspace/runs/.gitkeep
+workspace/leads/inbox/*.json
+workspace/leads/inbox/*.tmp
+workspace/leads/reviewed/*.json
+workspace/leads/archived/*.json
+workspace/reference/account/latest_holdings.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
