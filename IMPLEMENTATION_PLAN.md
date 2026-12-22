@@ -23,8 +23,8 @@ Execute one phase at a time. Confirm tests pass (`pytest -q`) before moving forw
 - [x] Verify hot-swapping between two OpenAI-compatible providers via `config/providers.yaml`.
 
 ## Phase 4 — Trading Gateway Daemon & Web Control UI
-- [ ] Expand `src/gateway/app.py` with `APScheduler` heartbeats (17:00 CET scan, 09:05 CET pricing) and WebSocket streaming.
-- [ ] Build the localhost Web Control UI (NiceGUI or React + Vite + TradingView Lightweight Charts), including the **Honest Outcome Ledger** tab with `execution_mode` filter and explicit `DIRECT LLM` warning badge when active.
+- [x] Expand `src/gateway/app.py` with `APScheduler` heartbeats (17:00 CET scan, 09:05 CET pricing) and WebSocket streaming.
+- [x] Build the localhost Web Control UI (NiceGUI or React + Vite + TradingView Lightweight Charts), including the **Honest Outcome Ledger** tab with `execution_mode` filter and explicit `DIRECT LLM` warning badge when active.
 
 ## Phase 4B — Cross-Platform Desktop App & First-Run Setup Wizard (No Docker / No Python Required)
 - [ ] Bundle an embedded Python runtime + native desktop wrapper (e.g., Tauri or PyInstaller + NiceGUI native WebView) producing double-click installers (`.msi`/`.exe`, `.dmg`, `.AppImage`) requiring zero Docker or Python knowledge.

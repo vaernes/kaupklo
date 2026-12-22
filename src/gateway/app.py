@@ -1,58 +1,62 @@
-"""Kaupklo Gateway Daemon — FastAPI WebSocket control plane, ledger API & safety endpoints.
+"""Kaupklo Gateway Daemon — FastAPI WebSocket control plane, scheduler, ledger API & UI.
 
-Starter skeleton for Phase 4. Binds strictly to localhost in docker-compose.yml.
+Binds strictly to 127.0.0.1 by default. Holds NO Nordnet brokerage credentials.
 """
 
 from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
+from pydantic_ai import Agent
 
+from src.gateway.icm import (
+    AgentRole,
+    atomic_write_text,
+    list_inbox_leads,
+    load_agent_context,
+    move_lead_to_reviewed,
+    resolve_workspace_path,
+    sanitize_identifier,
+    sanitize_ticker,
+)
 from src.gateway.llm_router import OpenAIRouter
-from src.gateway.notifications import build_notifier
+from src.gateway.notifications import Notifier, build_notifier
+from src.gateway.scheduler import HeartbeatManager
+from src.gateway.ui import mount_control_ui
 from src.quant.ledger import FeeClass, HonestOutcomeLedger
 
-PROVIDERS_PATH = Path(os.environ.get("PROVIDERS_PATH", "config/providers.yaml"))
-POLICY_SUMMARY_PATH = Path(os.environ.get("POLICY_SUMMARY_PATH", "config/policy.yaml"))
-WORKSPACE_DIR = Path(os.environ.get("WORKSPACE_DIR", "workspace"))
-LEDGER_DB_PATH = Path(os.environ.get("LEDGER_DB_PATH", "data/gateway/outcome_ledger.sqlite"))
-KILL_SWITCH_PATH = Path(os.environ.get("KILL_SWITCH_PATH", "data/proxy/KILL_SWITCH"))
-AUDIT_PATH = Path(os.environ.get("AUDIT_READONLY_PATH", "data/proxy/audit.jsonl"))
-NOTIFIER_BACKEND = os.environ.get("NOTIFIER_BACKEND", "noop")
+ChatStreamHandler = Callable[
+    [str, str, str, str, str | None],
+    AsyncIterator[str],
+]
 
-
-def _load_policy_meta() -> tuple[str, FeeClass, float]:
-    if not POLICY_SUMMARY_PATH.exists():
-        return "guarded_approval", "mini", 5.0
-    raw = yaml.safe_load(POLICY_SUMMARY_PATH.read_text(encoding="utf-8")) or {}
-    mode = str(raw.get("execution_mode", "guarded_approval"))
-    cost_cfg = raw.get("cost_model") or {}
-    fee_class: FeeClass = "normal" if cost_cfg.get("fee_class") == "normal" else "mini"
-    slippage = float(cost_cfg.get("slippage_bps_per_side", 5.0))
-    return mode, fee_class, slippage
-
-
-EXECUTION_MODE, FEE_CLASS, SLIPPAGE_BPS = _load_policy_meta()
-
-app = FastAPI(title="Kaupklo Gateway", version="0.2.0")
-router = OpenAIRouter(PROVIDERS_PATH)
-ledger = HonestOutcomeLedger(
-    LEDGER_DB_PATH,
-    fee_class=FEE_CLASS,
-    slippage_bps_per_side=SLIPPAGE_BPS,
-)
-notifier = build_notifier(NOTIFIER_BACKEND)
+ROLE_MAP: dict[str, AgentRole] = {
+    "market_scout": "scout",
+    "trade_manager": "trader",
+    "direct_trader": "direct",
+}
 
 
 class KillSwitchRequest(BaseModel):
     active: bool
+
+
+class LeadActionRequest(BaseModel):
+    action: Literal["promote", "dismiss"]
+
+
+class DossierUpdateRequest(BaseModel):
+    markdown: str
 
 
 class ChatMessage(BaseModel):
@@ -60,83 +64,416 @@ class ChatMessage(BaseModel):
     prompt: str
     provider_override: str | None = None
     model_override: str | None = None
+    ticker: str | None = None
 
 
-@app.get("/api/health")
-def health() -> dict:
-    return {
-        "status": "ok",
-        "execution_mode": EXECUTION_MODE,
-        "kill_switch_active": KILL_SWITCH_PATH.exists(),
-        "providers": router.list_providers(),
-        "notifier_backend": NOTIFIER_BACKEND,
-        "workspace_ready": (WORKSPACE_DIR / "CONTEXT.md").exists(),
-    }
+@dataclass
+class GatewayState:
+    providers_path: Path
+    policy_path: Path
+    workspace_dir: Path
+    ledger_db_path: Path
+    kill_switch_path: Path
+    audit_path: Path
+    proxy_mcp_url: str
+    notifier_backend: str
+    router: OpenAIRouter
+    ledger: HonestOutcomeLedger
+    notifier: Notifier
+    heartbeats: HeartbeatManager
+    ui_mounted: bool = False
+    chat_handler: ChatStreamHandler | None = None
+
+    def load_policy(self) -> dict[str, Any]:
+        if not self.policy_path.exists():
+            return {"execution_mode": "guarded_approval", "direct_llm": {"confirm_opt_in": False}}
+        return yaml.safe_load(self.policy_path.read_text(encoding="utf-8")) or {}
+
+    def execution_mode_info(self) -> tuple[str, bool]:
+        raw = self.load_policy()
+        mode = str(raw.get("execution_mode", "guarded_approval")).strip().lower()
+        confirm = bool((raw.get("direct_llm") or {}).get("confirm_opt_in", False))
+        return mode, confirm
 
 
-@app.post("/api/kill-switch")
-def toggle_kill_switch(req: KillSwitchRequest) -> dict:
-    KILL_SWITCH_PATH.parent.mkdir(parents=True, exist_ok=True)
-    if req.active:
-        KILL_SWITCH_PATH.write_text("ACTIVE\n", encoding="utf-8")
-    elif KILL_SWITCH_PATH.exists():
-        KILL_SWITCH_PATH.unlink()
-    return {"kill_switch_active": KILL_SWITCH_PATH.exists()}
+def _load_cost_model(policy_path: Path) -> tuple[FeeClass, float]:
+    if not policy_path.exists():
+        return "mini", 5.0
+    raw = yaml.safe_load(policy_path.read_text(encoding="utf-8")) or {}
+    cost_cfg = raw.get("cost_model") or {}
+    fee_class: FeeClass = "normal" if cost_cfg.get("fee_class") == "normal" else "mini"
+    slippage = float(cost_cfg.get("slippage_bps_per_side", 5.0))
+    return fee_class, slippage
 
 
-@app.get("/api/ledger/summary")
-def ledger_summary(execution_mode: str | None = None) -> dict:
-    return asdict(ledger.summarize(execution_mode=execution_mode))
+def _build_default_state(
+    *,
+    providers_path: Path | None = None,
+    policy_path: Path | None = None,
+    workspace_dir: Path | None = None,
+    ledger_db_path: Path | None = None,
+    kill_switch_path: Path | None = None,
+    audit_path: Path | None = None,
+    proxy_mcp_url: str | None = None,
+    notifier_backend: str | None = None,
+    heartbeats: HeartbeatManager | None = None,
+    chat_handler: ChatStreamHandler | None = None,
+) -> GatewayState:
+    prov = providers_path or Path(os.environ.get("PROVIDERS_PATH", "config/providers.yaml"))
+    pol = policy_path or Path(os.environ.get("POLICY_SUMMARY_PATH", "config/policy.yaml"))
+    ws = workspace_dir or Path(os.environ.get("WORKSPACE_DIR", "workspace"))
+    db = ledger_db_path or Path(
+        os.environ.get("LEDGER_DB_PATH", "data/gateway/outcome_ledger.sqlite")
+    )
+    ks = kill_switch_path or Path(os.environ.get("KILL_SWITCH_PATH", "data/proxy/KILL_SWITCH"))
+    aud = audit_path or Path(os.environ.get("AUDIT_READONLY_PATH", "data/proxy/audit.jsonl"))
+    proxy_url = proxy_mcp_url or os.environ.get("PROXY_MCP_URL", "http://127.0.0.1:8001/mcp")
+    notifier_name = notifier_backend or os.environ.get("NOTIFIER_BACKEND", "noop")
+
+    fee_class, slippage = _load_cost_model(pol)
+    return GatewayState(
+        providers_path=prov,
+        policy_path=pol,
+        workspace_dir=ws,
+        ledger_db_path=db,
+        kill_switch_path=ks,
+        audit_path=aud,
+        proxy_mcp_url=proxy_url,
+        notifier_backend=notifier_name,
+        router=OpenAIRouter(prov),
+        ledger=HonestOutcomeLedger(db, fee_class=fee_class, slippage_bps_per_side=slippage),
+        notifier=build_notifier(notifier_name),
+        heartbeats=heartbeats or HeartbeatManager(),
+        chat_handler=chat_handler,
+    )
 
 
-@app.get("/api/ledger/rows")
-def ledger_rows(limit: int = 100, execution_mode: str | None = None) -> list[dict]:
-    return ledger.list_rows(limit=limit, execution_mode=execution_mode)
+def create_app(
+    *,
+    state: GatewayState | None = None,
+    enable_scheduler: bool = True,
+    mount_ui: bool = False,
+    **state_kwargs: Any,
+) -> FastAPI:
+    gw = state or _build_default_state(**state_kwargs)
 
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if enable_scheduler:
+            gw.heartbeats.start()
+        try:
+            yield
+        finally:
+            if enable_scheduler:
+                gw.heartbeats.shutdown()
 
-@app.get("/api/leads/inbox")
-def list_inbox_leads() -> list[dict]:
-    inbox_dir = WORKSPACE_DIR / "leads" / "inbox"
-    if not inbox_dir.exists():
-        return []
-    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(inbox_dir.glob("*.json"))]
+    application = FastAPI(title="Kaupklo Gateway", version="0.2.0", lifespan=lifespan)
+    application.state.gateway = gw
 
+    @application.get("/")
+    def root() -> Any:
+        if gw.ui_mounted:
+            return RedirectResponse(url="/ui/")
+        return health()
 
-@app.get("/api/audit/tail")
-def audit_tail(limit: int = 50) -> list[dict]:
-    if not AUDIT_PATH.exists():
-        return []
-    lines = AUDIT_PATH.read_text(encoding="utf-8").splitlines()[-limit:]
-    return [json.loads(line) for line in lines if line.strip()]
+    @application.get("/api/health")
+    def health() -> dict[str, Any]:
+        mode, confirm = gw.execution_mode_info()
+        return {
+            "status": "ok",
+            "execution_mode": mode,
+            "direct_llm_confirmed": confirm,
+            "kill_switch_active": gw.kill_switch_path.exists(),
+            "providers": gw.router.list_providers(),
+            "notifier_backend": gw.notifier_backend,
+            "workspace_ready": (gw.workspace_dir / "CONTEXT.md").exists(),
+            "scheduler_running": gw.heartbeats.is_running,
+            "jobs_count": len(gw.heartbeats.list_jobs()),
+        }
 
+    @application.post("/api/kill-switch")
+    def toggle_kill_switch(req: KillSwitchRequest) -> dict[str, bool]:
+        gw.kill_switch_path.parent.mkdir(parents=True, exist_ok=True)
+        if req.active:
+            atomic_write_text(gw.kill_switch_path, "ACTIVE\n")
+        elif gw.kill_switch_path.exists():
+            gw.kill_switch_path.unlink()
+        return {"kill_switch_active": gw.kill_switch_path.exists()}
 
-@app.get("/api/stocks/{ticker}/dossier")
-def get_stock_dossier(ticker: str) -> dict:
-    safe_ticker = ticker.replace("/", "_").upper()
-    path = WORKSPACE_DIR / "reference" / "stocks" / f"{safe_ticker}.md"
-    if not path.exists():
-        raise HTTPException(status_code=404, detail=f"Dossier not found for {safe_ticker}")
-    return {"ticker": safe_ticker, "markdown": path.read_text(encoding="utf-8")}
+    @application.get("/api/ledger/summary")
+    def ledger_summary(execution_mode: str | None = None) -> dict[str, Any]:
+        return asdict(gw.ledger.summarize(execution_mode=execution_mode))
 
+    @application.get("/api/ledger/comparison")
+    def ledger_comparison() -> dict[str, dict[str, Any]]:
+        return {
+            "ALL": asdict(gw.ledger.summarize(execution_mode=None)),
+            "shadow": asdict(gw.ledger.summarize(execution_mode="shadow")),
+            "guarded_approval": asdict(gw.ledger.summarize(execution_mode="guarded_approval")),
+            "direct_llm": asdict(gw.ledger.summarize(execution_mode="direct_llm")),
+        }
 
-@app.websocket("/ws/console")
-async def agent_console_ws(websocket: WebSocket) -> None:
-    await websocket.accept()
-    try:
-        while True:
-            payload = await websocket.receive_json()
-            msg = ChatMessage(**payload)
-            selection = router.default_selection(msg.agent)
-            # Phase 3/4: Dispatch to Pydantic AI agent runner matching msg.agent & EXECUTION_MODE
-            await websocket.send_json(
+    @application.get("/api/ledger/rows")
+    def ledger_rows(limit: int = 100, execution_mode: str | None = None) -> list[dict[str, Any]]:
+        return gw.ledger.list_rows(limit=limit, execution_mode=execution_mode)
+
+    @application.get("/api/leads/inbox")
+    def get_inbox_leads() -> list[dict[str, Any]]:
+        return [lead.model_dump(mode="json") for lead in list_inbox_leads(gw.workspace_dir)]
+
+    @application.post("/api/leads/{lead_id}/action")
+    def act_on_lead(lead_id: str, req: LeadActionRequest) -> dict[str, Any]:
+        try:
+            safe_id = sanitize_identifier(lead_id, label="lead_id")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        target = next((item for item in list_inbox_leads(gw.workspace_dir) if item.lead_id == safe_id), None)
+        if target is None:
+            raise HTTPException(status_code=404, detail=f"Lead not found in inbox: {safe_id}")
+
+        new_status: Literal["APPROVED", "REJECTED"] = (
+            "APPROVED" if req.action == "promote" else "REJECTED"
+        )
+        dest = move_lead_to_reviewed(gw.workspace_dir, target, new_status)
+        if req.action == "dismiss":
+            mode, _ = gw.execution_mode_info()
+            gw.ledger.record_event(
+                entry_id=f"{safe_id}:UI_DISMISS",
+                run_id=target.verdict.run_id,
+                execution_mode=mode,  # type: ignore[arg-type]
+                strategy_id="trend_momentum_v1",
+                ticker=target.ticker,
+                side="BUY",
+                status="VETOED",
+                reason="user_dismissed_in_ui",
+                provenance_payload={"lead_id": safe_id, "action": "dismiss"},
+            )
+        return {"lead_id": safe_id, "status": new_status, "path": str(dest)}
+
+    @application.get("/api/orders/staged")
+    def get_staged_orders(run_id: str | None = None) -> dict[str, Any]:
+        runs_dir = gw.workspace_dir / "runs"
+        if not runs_dir.exists():
+            return {"run_id": None, "intents": []}
+        if run_id is not None:
+            try:
+                safe_run = sanitize_identifier(run_id, label="run_id")
+                target = resolve_workspace_path(gw.workspace_dir, "runs", safe_run, "04_staged_orders.json")
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if not target.exists():
+                return {"run_id": safe_run, "intents": []}
+            return json.loads(target.read_text(encoding="utf-8"))
+
+        candidates = sorted(runs_dir.glob("*/04_staged_orders.json"), reverse=True)
+        if not candidates:
+            return {"run_id": None, "intents": []}
+        return json.loads(candidates[0].read_text(encoding="utf-8"))
+
+    @application.get("/api/charts/{run_id}/{ticker}")
+    def get_chart(run_id: str, ticker: str) -> FileResponse:
+        try:
+            safe_run = sanitize_identifier(run_id, label="run_id")
+            safe_ticker = sanitize_ticker(ticker)
+            path = resolve_workspace_path(
+                gw.workspace_dir, "runs", safe_run, "charts", f"{safe_ticker}.png"
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not path.exists():
+            raise HTTPException(status_code=404, detail=f"Chart not found: {safe_run}/{safe_ticker}")
+        return FileResponse(path, media_type="image/png")
+
+    @application.get("/api/audit/tail")
+    def audit_tail(limit: int = 50) -> list[dict[str, Any]]:
+        if not gw.audit_path.exists():
+            return []
+        lines = gw.audit_path.read_text(encoding="utf-8").splitlines()[-limit:]
+        return [json.loads(line) for line in lines if line.strip()]
+
+    @application.get("/api/stocks")
+    def list_stocks() -> list[str]:
+        stocks_dir = gw.workspace_dir / "reference" / "stocks"
+        if not stocks_dir.exists():
+            return []
+        return sorted(p.stem for p in stocks_dir.glob("*.md") if p.stem != "_template")
+
+    @application.get("/api/stocks/{ticker}/dossier")
+    def get_stock_dossier(ticker: str) -> dict[str, str]:
+        try:
+            safe_ticker = sanitize_ticker(ticker)
+            path = resolve_workspace_path(
+                gw.workspace_dir, "reference", "stocks", f"{safe_ticker}.md"
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not path.exists():
+            raise HTTPException(status_code=404, detail=f"Dossier not found for {safe_ticker}")
+        return {"ticker": safe_ticker, "markdown": path.read_text(encoding="utf-8")}
+
+    @application.put("/api/stocks/{ticker}/dossier")
+    def update_stock_dossier(ticker: str, req: DossierUpdateRequest) -> dict[str, str]:
+        try:
+            safe_ticker = sanitize_ticker(ticker)
+            path = resolve_workspace_path(
+                gw.workspace_dir, "reference", "stocks", f"{safe_ticker}.md"
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        atomic_write_text(path, req.markdown)
+        return {"ticker": safe_ticker, "status": "saved"}
+
+    @application.get("/api/heartbeats")
+    def list_heartbeats() -> list[dict[str, Any]]:
+        return gw.heartbeats.list_jobs()
+
+    @application.post("/api/heartbeats/{job_id}/pause")
+    def pause_heartbeat(job_id: str) -> dict[str, Any]:
+        try:
+            return gw.heartbeats.pause_job(job_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @application.post("/api/heartbeats/{job_id}/resume")
+    def resume_heartbeat(job_id: str) -> dict[str, Any]:
+        try:
+            return gw.heartbeats.resume_job(job_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @application.post("/api/heartbeats/{job_id}/trigger")
+    async def trigger_heartbeat(job_id: str) -> dict[str, Any]:
+        try:
+            return await gw.heartbeats.trigger_job(job_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @application.get("/api/providers")
+    def list_providers() -> dict[str, Any]:
+        gw.router.reload()
+        raw = yaml.safe_load(gw.providers_path.read_text(encoding="utf-8")) or {}
+        providers_meta = []
+        for name, cfg in sorted((raw.get("providers") or {}).items()):
+            env_name = str(cfg.get("api_key_env", ""))
+            providers_meta.append(
                 {
-                    "type": "status",
-                    "execution_mode": EXECUTION_MODE,
-                    "agent": msg.agent,
-                    "provider": msg.provider_override or selection.provider_name,
-                    "model": msg.model_override or selection.model_name,
-                    "detail": "Gateway ready — wire Pydantic AI agent runners in Phase 3.",
+                    "name": name,
+                    "base_url": cfg.get("base_url"),
+                    "api_key_env": env_name,
+                    "api_key_configured": bool(os.environ.get(env_name, "")) if env_name else False,
                 }
             )
-    except WebSocketDisconnect:
-        return
+        return {
+            "providers": providers_meta,
+            "agent_models": raw.get("agent_models") or {},
+            "notifier_backend": gw.notifier_backend,
+            "notifier_status": "disabled_noop_until_phase_6",
+        }
+
+    @application.websocket("/ws/console")
+    async def agent_console_ws(websocket: WebSocket) -> None:
+        await websocket.accept()
+        try:
+            while True:
+                payload = await websocket.receive_json()
+                msg = ChatMessage(**payload)
+                mode, direct_confirmed = gw.execution_mode_info()
+
+                if msg.agent == "direct_trader" and not (
+                    mode == "direct_llm" and direct_confirmed
+                ):
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "execution_mode": mode,
+                            "detail": (
+                                "direct_trader requires execution_mode='direct_llm' "
+                                "and direct_llm.confirm_opt_in=true"
+                            ),
+                        }
+                    )
+                    continue
+
+                selection = gw.router.resolve_selection(
+                    msg.agent, msg.provider_override, msg.model_override
+                )
+                icm_context = load_agent_context(gw.workspace_dir, ROLE_MAP[msg.agent], msg.ticker)
+
+                await websocket.send_json(
+                    {
+                        "type": "status",
+                        "stage": "started",
+                        "execution_mode": mode,
+                        "direct_llm_confirmed": direct_confirmed,
+                        "agent": msg.agent,
+                        "provider": selection.provider_name,
+                        "model": selection.model_name,
+                    }
+                )
+                await websocket.send_json(
+                    {
+                        "type": "trace",
+                        "step": "context_loaded",
+                        "files": sorted(icm_context.keys()),
+                    }
+                )
+
+                try:
+                    chunks: list[str] = []
+                    if gw.chat_handler is not None:
+                        async for delta in gw.chat_handler(
+                            msg.agent,
+                            msg.prompt,
+                            selection.provider_name,
+                            selection.model_name,
+                            msg.ticker,
+                        ):
+                            chunks.append(delta)
+                            await websocket.send_json({"type": "delta", "content": delta})
+                    else:
+                        model = gw.router.build_model(
+                            msg.agent,
+                            provider_override=msg.provider_override,
+                            model_override=msg.model_override,
+                        )
+                        ctx_blob = "\n\n".join(
+                            f"### {k}\n{v}" for k, v in icm_context.items()
+                        )
+                        agent = Agent(model, tools=())
+                        async with agent.run_stream(f"{ctx_blob}\n\n{msg.prompt}") as result:
+                            async for delta in result.stream_text(delta=True):
+                                chunks.append(delta)
+                                await websocket.send_json({"type": "delta", "content": delta})
+
+                    await websocket.send_json(
+                        {
+                            "type": "final",
+                            "content": "".join(chunks),
+                            "execution_mode": mode,
+                            "direct_llm_confirmed": direct_confirmed,
+                            "provider": selection.provider_name,
+                            "model": selection.model_name,
+                        }
+                    )
+                except Exception as exc:  # noqa: BLE001 - keep WebSocket alive on agent errors
+                    await websocket.send_json({"type": "error", "detail": str(exc)})
+        except WebSocketDisconnect:
+            return
+
+    if mount_ui:
+        mount_control_ui(application, gw, mount_path="/ui")
+        gw.ui_mounted = True
+
+    return application
+
+
+app = create_app(mount_ui=True)
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    host = os.environ.get("GATEWAY_HOST", "127.0.0.1")
+    port = int(os.environ.get("GATEWAY_PORT", "8000"))
+    uvicorn.run(app, host=host, port=port)
