@@ -36,7 +36,7 @@ def evaluate_shadow_readiness(
         modes = ("shadow",)
 
     placeholders = ",".join("?" for _ in modes)
-    with ledger._connect() as conn:  # noqa: SLF001 - co-located ledger reporting helper
+    with ledger._connect() as conn:
         distinct_row = conn.execute(
             f"""
             SELECT COUNT(DISTINCT SUBSTR(run_id, 1, 10)) AS days, COUNT(*) AS total

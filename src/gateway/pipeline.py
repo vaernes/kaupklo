@@ -15,7 +15,11 @@ from src.gateway.agents.scout import evaluate_buy_candidate_catalyst
 from src.gateway.agents.trader import run_trade_manager_cycle
 from src.gateway.notifications import AlertEvent
 from src.quant.ingest import NewsAnnouncement, OhlcvFetcher, ingest_daily_snapshot
-from src.quant.trend_engine import HoldingPosition, load_snapshot_ohlcv, run_quant_pipeline
+from src.quant.trend_engine import (
+    HoldingPosition,
+    load_snapshot_ohlcv,
+    run_quant_pipeline,
+)
 
 if TYPE_CHECKING:
     from src.gateway.app import GatewayState
