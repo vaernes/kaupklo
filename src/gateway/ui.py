@@ -19,6 +19,7 @@ from src.gateway.icm import (
     resolve_workspace_path,
     sanitize_ticker,
 )
+from src.quant.readiness import evaluate_shadow_readiness
 
 if TYPE_CHECKING:
     from src.gateway.app import GatewayState
@@ -278,6 +279,14 @@ def _build_control_ui_page() -> None:
 
         # Tab 5: Honest Outcome Ledger
         with ui.tab_panel(t_ledger):
+            readiness = evaluate_shadow_readiness(state.ledger, min_trading_days=20)
+            r_color = "positive" if readiness.ready_for_live else "warning"
+            r_label = (
+                f"LIVE CUTOVER READY ({readiness.distinct_trading_days}/{readiness.required_days} shadow days)"
+                if readiness.ready_for_live
+                else f"SHADOW GATE: {readiness.distinct_trading_days}/{readiness.required_days} days before live"
+            )
+            ui.badge(r_label, color=r_color).classes("mb-2 px-2 py-1")
             mode_filter = ui.select(
                 ["ALL", "shadow", "guarded_approval", "direct_llm"],
                 value="ALL",
@@ -347,7 +356,12 @@ def _build_control_ui_page() -> None:
 
             _refresh_jobs()
             ui.separator().classes("my-4")
-            ui.label(f"Notifier Adapter: {state.notifier_backend} (disabled until Phase 6)").classes(
+            notifier_state = (
+                "active"
+                if state.notifier_backend.strip().lower() not in {"", "noop", "disabled"}
+                else "disabled (NoOp)"
+            )
+            ui.label(f"Notifier Adapter: {state.notifier_backend} ({notifier_state})").classes(
                 "text-sm text-slate-300"
             )
             providers_code = ui.code(json.dumps(state.router.list_providers(), indent=2)).classes("w-full")

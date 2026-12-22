@@ -32,10 +32,16 @@ from src.gateway.icm import (
     sanitize_ticker,
 )
 from src.gateway.llm_router import OpenAIRouter
-from src.gateway.notifications import Notifier, build_notifier
+from src.gateway.notifications import (
+    AlertEvent,
+    Notifier,
+    build_notifier,
+    parse_signl4_ack_webhook,
+)
 from src.gateway.scheduler import HeartbeatManager
 from src.gateway.ui import mount_control_ui
 from src.quant.ledger import FeeClass, HonestOutcomeLedger
+from src.quant.readiness import evaluate_shadow_readiness
 
 ChatStreamHandler = Callable[
     [str, str, str, str, str | None],
@@ -160,7 +166,7 @@ def _build_default_state(
     )
 
     fee_class, slippage = _load_cost_model(pol)
-    return GatewayState(
+    state_obj = GatewayState(
         providers_path=prov,
         policy_path=pol,
         workspace_dir=ws,
@@ -172,11 +178,28 @@ def _build_default_state(
         router=OpenAIRouter(prov),
         ledger=HonestOutcomeLedger(db, fee_class=fee_class, slippage_bps_per_side=slippage),
         notifier=build_notifier(notifier_name),
-        heartbeats=heartbeats or HeartbeatManager(),
+        heartbeats=heartbeats
+        or HeartbeatManager(),
         setup_marker_path=setup_marker,
         secret_store=secret_store,
         chat_handler=chat_handler,
     )
+    if heartbeats is None:
+        async def _lazy_eod_scan() -> dict[str, Any]:
+            from src.gateway.pipeline import run_eod_scan_job
+
+            return await run_eod_scan_job(state_obj)
+
+        async def _lazy_open_pricing() -> dict[str, Any]:
+            from src.gateway.pipeline import run_open_pricing_job
+
+            return await run_open_pricing_job(state_obj)
+
+        state_obj.heartbeats = HeartbeatManager(
+            eod_scan_handler=_lazy_eod_scan,
+            open_pricing_handler=_lazy_open_pricing,
+        )
+    return state_obj
 
 
 def create_app(
@@ -198,7 +221,7 @@ def create_app(
             if enable_scheduler:
                 gw.heartbeats.shutdown()
 
-    application = FastAPI(title="Kaupklo Gateway", version="0.2.0", lifespan=lifespan)
+    application = FastAPI(title="Kaupklo Gateway", version="0.3.0-beta.1", lifespan=lifespan)
     application.state.gateway = gw
 
     @application.get("/")
@@ -247,6 +270,32 @@ def create_app(
     @application.get("/api/ledger/rows")
     def ledger_rows(limit: int = 100, execution_mode: str | None = None) -> list[dict[str, Any]]:
         return gw.ledger.list_rows(limit=limit, execution_mode=execution_mode)
+
+    @application.get("/api/readiness")
+    def shadow_readiness(min_days: int = 20) -> dict[str, Any]:
+        return asdict(evaluate_shadow_readiness(gw.ledger, min_trading_days=min_days))
+
+    @application.post("/api/notifications/test")
+    async def test_notification() -> dict[str, Any]:
+        sent = await gw.notifier.send(
+            AlertEvent(
+                title="Kaupklo Test Alert",
+                message="Notification adapter health check.",
+                severity="info",
+                external_id="kaupklo-test-alert",
+            )
+        )
+        return {"backend": gw.notifier_backend, "sent": sent}
+
+    @application.post("/api/notifications/ack/signl4")
+    def signl4_ack_webhook(payload: dict[str, Any]) -> dict[str, Any]:
+        """Read-only outbound SIGNL4 ack logger (NEVER triggers broker actions)."""
+        ack = parse_signl4_ack_webhook(payload)
+        ack_path = gw.workspace_dir / "runs" / "notification_acks.jsonl"
+        ack_path.parent.mkdir(parents=True, exist_ok=True)
+        with ack_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(asdict(ack), ensure_ascii=False) + "\n")
+        return asdict(ack)
 
     @application.get("/api/leads/inbox")
     def get_inbox_leads() -> list[dict[str, Any]]:
@@ -489,7 +538,9 @@ def create_app(
             "providers": providers_meta,
             "agent_models": raw.get("agent_models") or {},
             "notifier_backend": gw.notifier_backend,
-            "notifier_status": "disabled_noop_until_phase_6",
+            "notifier_status": (
+                "active" if gw.notifier_backend.strip().lower() not in {"", "noop", "disabled"} else "disabled_noop"
+            ),
         }
 
     @application.websocket("/ws/console")

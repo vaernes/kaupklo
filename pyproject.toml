@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kaupklo"
-version = "0.2.0"
+version = "0.3.0b1"
 description = "Kaupklo: self-hosted OpenClaw-style stock workbench with ICM memory, Honest Outcome Ledger, guarded and direct LLM execution modes, and fail-closed FastMCP broker proxy."
 requires-python = ">=3.12"
 dependencies = [

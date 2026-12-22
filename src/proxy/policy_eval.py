@@ -18,6 +18,14 @@ from typing import Literal
 VALID_MODES = {"shadow", "guarded_approval", "direct_llm"}
 DecisionCode = Literal["ALLOW_READ", "FORWARD_ORDER", "FORWARD_DIRECT_ORDER", "DENY", "SHADOW_BLOCK"]
 
+DEFAULT_ORDER_FIELD_ALIASES: dict[str, tuple[str, ...]] = {
+    "ticker": ("ticker", "symbol", "instrument_id"),
+    "order_type": ("order_type", "type"),
+    "quantity": ("quantity", "volume", "qty"),
+    "price": ("price", "limit_price"),
+    "idempotency_key": ("idempotency_key", "client_order_id"),
+}
+
 
 @dataclass(frozen=True)
 class PolicyDecision:
@@ -59,6 +67,32 @@ class PolicyEvaluator:
             if direct_cfg.get("max_orders_per_day") is not None
             else None
         )
+
+        schema_cfg = policy.get("broker_schema") or {}
+        self.quote_tool = str(schema_cfg.get("quote_tool", "get_quote"))
+        self.quote_ticker_arg = str(schema_cfg.get("quote_ticker_arg", "ticker"))
+        raw_aliases = schema_cfg.get("order_field_aliases") or {}
+        self.order_field_aliases: dict[str, tuple[str, ...]] = {
+            canonical: tuple(str(a) for a in (raw_aliases.get(canonical) or defaults))
+            for canonical, defaults in DEFAULT_ORDER_FIELD_ALIASES.items()
+        }
+
+    def resolve_arg(self, args: dict, canonical_field: str):
+        for name in self.order_field_aliases.get(canonical_field, (canonical_field,)):
+            if name in args and args[name] is not None:
+                return args[name]
+        return None
+
+    def extract_ticker(self, args: dict) -> str | None:
+        raw = self.resolve_arg(args, "ticker")
+        return str(raw).strip().upper() if raw is not None and str(raw).strip() else None
+
+    def extract_idempotency_key(self, args: dict) -> str | None:
+        raw = self.resolve_arg(args, "idempotency_key")
+        if raw is None:
+            return None
+        cleaned = str(raw).strip()
+        return cleaned or None
 
     def check_price_band(
         self,
@@ -103,11 +137,9 @@ class PolicyEvaluator:
         if mode == "direct_llm" and not self.direct_confirmed:
             return PolicyDecision(False, "DENY", "direct_llm_not_confirmed", mode)
 
-        raw_key = args.get("idempotency_key")
-        if raw_key is not None:
-            key = str(raw_key).strip()
-            if key and seen_idempotency_keys and key in seen_idempotency_keys:
-                return PolicyDecision(False, "DENY", f"duplicate_idempotency_key:{key}", mode)
+        key = self.extract_idempotency_key(args)
+        if key and seen_idempotency_keys and key in seen_idempotency_keys:
+            return PolicyDecision(False, "DENY", f"duplicate_idempotency_key:{key}", mode)
 
         if mode == "direct_llm":
             return self._evaluate_direct(args, orders_today)
@@ -126,11 +158,22 @@ class PolicyEvaluator:
         require_price: bool,
     ) -> tuple[str, str, Decimal, Decimal | None] | None:
         try:
-            order_type = str(args["order_type"]).upper()
-            ticker = str(args["ticker"]).upper()
-            qty = Decimal(str(args["quantity"]))
-            price = Decimal(str(args["price"])) if (require_price or args.get("price") is not None) else None
-        except (KeyError, InvalidOperation, TypeError):
+            raw_type = self.resolve_arg(args, "order_type")
+            raw_ticker = self.resolve_arg(args, "ticker")
+            raw_qty = self.resolve_arg(args, "quantity")
+            raw_price = self.resolve_arg(args, "price")
+            if raw_type is None or raw_ticker is None or raw_qty is None:
+                return None
+            order_type = str(raw_type).upper()
+            ticker = str(raw_ticker).upper()
+            qty = Decimal(str(raw_qty))
+            if require_price:
+                if raw_price is None:
+                    return None
+                price: Decimal | None = Decimal(str(raw_price))
+            else:
+                price = Decimal(str(raw_price)) if raw_price is not None else None
+        except (InvalidOperation, TypeError):
             return None
         return order_type, ticker, qty, price
 

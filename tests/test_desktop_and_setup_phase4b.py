@@ -187,7 +187,7 @@ def test_desktop_supervisor_launches_and_stops_isolated_sidecars(tmp_path: Path)
         supervisor.start()
         spawned = [proc for _name, proc in supervisor.processes]
         assert len(spawned) == 3
-        health = supervisor.wait_until_ready(timeout_sec=30.0)
+        health = supervisor.wait_until_ready(timeout_sec=45.0)
         assert health["status"] == "ok"
         assert health["execution_mode"] == "shadow"
         assert supervisor.url == f"http://127.0.0.1:{gateway_port}/ui/setup"

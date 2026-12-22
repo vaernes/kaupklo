@@ -32,12 +32,12 @@ Execute one phase at a time. Confirm tests pass (`pytest -q`) before moving forw
 - [x] Add a first-run GUI Setup Wizard (`/ui/setup`, `/api/setup/status`, `/api/setup/complete`) for provider selection, API keys, paper/shadow onboarding, and `policy.yaml` limits while keeping Docker Compose as an optional 24/7 headless server deployment path.
 
 ## Phase 5 — Shadow Mode & Nordnet MCP Beta Cutover
-- [ ] Run at least 20 trading days in `shadow` mode (or paper-trading MCP) and inspect the Honest Outcome Ledger after modeled Nordnet Mini/Normal fees and slippage before enabling live orders.
-- [ ] Map exact Nordnet MCP beta tool names and argument schemas into `config/policy.yaml` and `src/proxy/nordnet_guard.py`.
-- [ ] Connect an isolated Nordnet agent account (no margin/credit). Choose `Med din godkjenning` for `guarded_approval`, or explicitly enable `Full autonomi` only on capital reserved for `direct_llm` experimentation.
+- [x] Implement 20-trading-day shadow cutover readiness gate (`src/quant/readiness.py`, `/api/readiness`, Control UI badge) and end-to-end daily pipeline wiring (`src/gateway/pipeline.py`).
+- [x] Add configurable `broker_schema` tool & argument alias mapping in `config/policy.yaml`, `src/proxy/policy_eval.py`, and `src/proxy/nordnet_guard.py`.
+- [ ] *(Operator cutover)* Run at least 20 real trading days in `shadow` mode, inspect the Honest Outcome Ledger after modeled Nordnet Mini/Normal fees and slippage, then connect an isolated Nordnet agent account (no margin/credit; `Med din godkjenning` for `guarded_approval`, or explicit `Full autonomi` only on capital reserved for `direct_llm`).
 
-## Phase 6 (Future / Deferred) — Mobile Push & Alert Escalation
-- [ ] Implement concrete adapters behind `src/gateway/notifications.py` (`Notifier` protocol):
-  - **SIGNL4** inbound webhook (`POST https://connect.signl4.com/webhook/{teamSecret}`) or REST API v2 with `X-S4-Api-Key` header, optional `X-S4-AlertingScenario`, and outbound ack webhook handling.
-  - **`ntfy`** or **Telegram** lightweight push alternatives.
-- [ ] Keep notifications strictly read/ack-oriented initially (no order execution via unverified mobile replies).
+## Phase 6 — Mobile Push & Alert Escalation (Read/Ack-Only, NoOp Default)
+- [x] Implement concrete adapters behind `src/gateway/notifications.py` (`Notifier` protocol):
+  - **SIGNL4** inbound webhook (`POST https://connect.signl4.com/webhook/{teamSecret}`) or REST API v2 with `X-S4-Api-Key` header, optional `X-S4-AlertingScenario`, and outbound ack webhook handling (`/api/notifications/ack/signl4`).
+  - **`ntfy`** and **Telegram** lightweight push alternatives.
+- [x] Keep notifications strictly read/ack-oriented (outbound acks log to `workspace/runs/notification_acks.jsonl` and never execute broker orders).

@@ -48,3 +48,14 @@ read_only_tools:
 
 order_tools:
   - place_order
+
+# Configurable tool & argument schema mapping for Nordnet MCP Beta cutover
+broker_schema:
+  quote_tool: "get_quote"
+  quote_ticker_arg: "ticker"
+  order_field_aliases:
+    ticker: ["ticker", "symbol", "instrument_id"]
+    order_type: ["order_type", "type"]
+    quantity: ["quantity", "volume", "qty"]
+    price: ["price", "limit_price"]
+    idempotency_key: ["idempotency_key", "client_order_id"]

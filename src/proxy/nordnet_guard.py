@@ -83,11 +83,16 @@ def extract_quote_price(result: Any) -> Decimal | None:
     return None
 
 
-def _make_proxy_quote_fetcher(backend: ProxyClient) -> QuoteFetcher:
+def _make_proxy_quote_fetcher(
+    backend: ProxyClient,
+    *,
+    quote_tool: str = "get_quote",
+    quote_ticker_arg: str = "ticker",
+) -> QuoteFetcher:
     async def _fetch_quote(ticker: str) -> Decimal | None:
         try:
             async with backend.new() as client:
-                result = await client.call_tool("get_quote", {"ticker": ticker})
+                result = await client.call_tool(quote_tool, {quote_ticker_arg: ticker})
             if getattr(result, "is_error", False):
                 return None
             return extract_quote_price(result)
@@ -110,7 +115,13 @@ class TradingPolicyMiddleware(Middleware):
         self.audit_path = audit_path or Path(os.environ.get("AUDIT_PATH", str(DEFAULT_AUDIT_PATH)))
         self._lock = asyncio.Lock()
         self._quote_fetcher: QuoteFetcher | None = quote_fetcher or (
-            _make_proxy_quote_fetcher(backend) if backend is not None else None
+            _make_proxy_quote_fetcher(
+                backend,
+                quote_tool=self.evaluator.quote_tool,
+                quote_ticker_arg=self.evaluator.quote_ticker_arg,
+            )
+            if backend is not None
+            else None
         )
 
     def _audit(
@@ -130,9 +141,9 @@ class TradingPolicyMiddleware(Middleware):
             "args": args,
             "reason": reason,
         }
-        raw_key = args.get("idempotency_key")
-        if raw_key is not None and str(raw_key).strip():
-            entry["idempotency_key"] = str(raw_key).strip()
+        idem_key = self.evaluator.extract_idempotency_key(args)
+        if idem_key:
+            entry["idempotency_key"] = idem_key
         if extra:
             entry.update(extra)
         self.audit_path.parent.mkdir(parents=True, exist_ok=True)
@@ -156,7 +167,7 @@ class TradingPolicyMiddleware(Middleware):
                     orders_today += 1
                 key = row.get("idempotency_key")
                 if key is None:
-                    key = (row.get("args") or {}).get("idempotency_key")
+                    key = self.evaluator.extract_idempotency_key(row.get("args") or {})
                 if key is not None and str(key).strip():
                     seen_keys.add(str(key).strip())
         return orders_today, seen_keys
@@ -194,9 +205,11 @@ class TradingPolicyMiddleware(Middleware):
 
             extra: dict[str, Any] | None = None
             if self.evaluator.execution_mode == "guarded_approval":
-                ticker = str(args["ticker"]).upper()
+                ticker = self.evaluator.extract_ticker(args) or ""
                 ref_price = (
-                    await self._quote_fetcher(ticker) if self._quote_fetcher is not None else None
+                    await self._quote_fetcher(ticker)
+                    if self._quote_fetcher is not None and ticker
+                    else None
                 )
                 decision = self.evaluator.evaluate(
                     name,

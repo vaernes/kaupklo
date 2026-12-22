@@ -87,6 +87,7 @@ class DesktopSupervisor:
                     subprocess.Popen(
                         [*cmd_prefix, "--role", "paper-mcp", "--port", str(self.paper_port)],
                         env=paper_env,
+                        stdin=subprocess.DEVNULL,
                     ),
                 )
             )
@@ -103,6 +104,7 @@ class DesktopSupervisor:
                 subprocess.Popen(
                     [*cmd_prefix, "--role", "guard", "--port", str(self.guard_port)],
                     env=guard_env,
+                    stdin=subprocess.DEVNULL,
                 ),
             )
         )
@@ -119,6 +121,7 @@ class DesktopSupervisor:
                 subprocess.Popen(
                     [*cmd_prefix, "--role", "gateway", "--port", str(self.gateway_port)],
                     env=gateway_env,
+                    stdin=subprocess.DEVNULL,
                 ),
             )
         )
@@ -127,7 +130,7 @@ class DesktopSupervisor:
         health_url = f"http://127.0.0.1:{self.gateway_port}/api/health"
         deadline = time.monotonic() + timeout_sec
         last_error: Exception | None = None
-        with httpx.Client(timeout=1.5) as client:
+        with httpx.Client(timeout=2.0, trust_env=False) as client:
             while time.monotonic() < deadline:
                 for name, proc in self._procs:
                     if proc.poll() is not None:
