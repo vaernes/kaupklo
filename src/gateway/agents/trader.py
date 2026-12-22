@@ -472,7 +472,7 @@ async def run_trade_manager_cycle(
             "idempotency_key": idem_key,
         }
         try:
-            await mcp_client.call_tool(
+            order_res = await mcp_client.call_tool(
                 "place_order",
                 {
                     "ticker": ticker,
@@ -483,8 +483,18 @@ async def run_trade_manager_cycle(
                     "idempotency_key": idem_key,
                 },
             )
+            order_payload = _extract_dict_payload(order_res)
+            broker_status = str(order_payload.get("status") or "").strip().upper()
+            is_filled = broker_status in {"PAPER_FILLED", "FILLED", "EXECUTED"}
+            raw_fill = order_payload.get("fill_price")
+            fill_price = float(raw_fill) if raw_fill is not None and float(raw_fill) > 0 else limit_price
+            ledger_buy_status: Literal["OPEN", "PENDING_APPROVAL"] = (
+                "OPEN" if is_filled else "PENDING_APPROVAL"
+            )
             intent_status = "SUBMITTED"
-            intent_reason = "submitted_via_nordnet_guard"
+            intent_reason = (
+                "filled_via_nordnet_guard" if is_filled else "pending_nordnet_approval"
+            )
             ledger.record_event(
                 entry_id=f"{run_id}:{ticker}:BUY_OPEN",
                 run_id=run_id,
@@ -492,20 +502,26 @@ async def run_trade_manager_cycle(
                 strategy_id=strategy_id,
                 ticker=ticker,
                 side="BUY",
-                status="OPEN",
+                status=ledger_buy_status,
                 reason=intent_reason,
                 quantity=qty,
-                entry_price=limit_price,
+                entry_price=fill_price,
                 planned_stop=planned_stop,
-                provenance_payload=prov_payload,
+                provenance_payload={
+                    **prov_payload,
+                    "broker_status": broker_status or "UNKNOWN",
+                },
             )
             append_dossier_entry(
                 workspace_dir,
                 ticker,
                 run_date=run_id,
                 execution_mode=execution_mode,
-                action="BUY",
-                summary=f"LIMIT BUY submitted ({qty} @ {limit_price:.2f}, stop {planned_stop:.2f})",
+                action="BUY" if is_filled else "BUY_PENDING",
+                summary=(
+                    f"LIMIT BUY {'filled' if is_filled else 'pending approval'} "
+                    f"({qty} @ {fill_price:.2f}, stop {planned_stop:.2f})"
+                ),
             )
         except ToolError as exc:
             err_msg = str(exc)
@@ -652,9 +668,15 @@ async def run_direct_llm_trader(
     try:
         raw_resp = await mcp_client.call_tool("place_order", order_args)
         broker_response = _extract_dict_payload(raw_resp)
+        broker_status = str(broker_response.get("status") or "").strip().upper()
+        is_filled = broker_status in {"PAPER_FILLED", "FILLED", "EXECUTED"}
         fill_price = proposal.price or broker_response.get("fill_price")
         status: Literal["SUBMITTED", "DENIED"] = "SUBMITTED"
-        reason = "submitted_direct_via_nordnet_guard"
+        reason = (
+            "submitted_direct_via_nordnet_guard"
+            if is_filled
+            else "direct_pending_nordnet_approval"
+        )
         ledger.record_event(
             entry_id=f"{run_id}:{safe_ticker}:DIRECT:{idem_key}",
             run_id=run_id,
@@ -662,7 +684,7 @@ async def run_direct_llm_trader(
             strategy_id=strategy_id,
             ticker=safe_ticker,
             side=proposal.side,
-            status="OPEN",
+            status="OPEN" if is_filled else "PENDING_APPROVAL",
             reason=reason,
             model_provider=selection.provider_name,
             model_name=selection.model_name,

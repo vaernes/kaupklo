@@ -19,7 +19,16 @@ from pathlib import Path
 from typing import Any, Literal
 
 ExecutionMode = Literal["shadow", "guarded_approval", "direct_llm"]
-OutcomeStatus = Literal["OPEN", "CLOSED", "VETOED", "EXCLUDED", "SHADOW", "ABORTED", "DENIED"]
+OutcomeStatus = Literal[
+    "PENDING_APPROVAL",
+    "OPEN",
+    "CLOSED",
+    "VETOED",
+    "EXCLUDED",
+    "SHADOW",
+    "ABORTED",
+    "DENIED",
+]
 FeeClass = Literal["mini", "normal", "bonus", "vip", "student", "zero"]
 
 # Nordnet Norway Nordic equity fee schedule (Oslo Børs / Nordic markets):
@@ -259,6 +268,7 @@ class LedgerSummary:
     avg_net_r: float | None
     max_drawdown_nok: float
     shadow_count: int = 0
+    pending_approval_count: int = 0
 
 
 class HonestOutcomeLedger:
@@ -456,6 +466,7 @@ class HonestOutcomeLedger:
 
         closed = [r for r in rows if r["status"] == "CLOSED"]
         open_pos = sum(1 for r in rows if r["status"] == "OPEN")
+        pending_approval = sum(1 for r in rows if r["status"] == "PENDING_APPROVAL")
         vetoed = sum(1 for r in rows if r["status"] == "VETOED")
         excluded = sum(1 for r in rows if r["status"] == "EXCLUDED")
         denied_aborted = sum(1 for r in rows if r["status"] in {"DENIED", "ABORTED"})
@@ -496,7 +507,50 @@ class HonestOutcomeLedger:
             avg_net_r=avg_net_r,
             max_drawdown_nok=round(max_dd, 2),
             shadow_count=shadow_count,
+            pending_approval_count=pending_approval,
         )
+
+    def list_pending_approvals(self, execution_mode: str | None = None) -> list[dict]:
+        """Return BUY/SELL rows awaiting manual Nordnet approval."""
+        query = "SELECT * FROM outcome_ledger WHERE status = 'PENDING_APPROVAL'"
+        params: list[Any] = []
+        if execution_mode:
+            query += " AND execution_mode = ?"
+            params.append(execution_mode)
+        query += " ORDER BY id ASC"
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(query, tuple(params)).fetchall()]
+
+    def update_pending_status(
+        self,
+        *,
+        entry_id: str,
+        new_status: Literal["OPEN", "ABORTED"],
+        reason: str = "",
+        fill_price: float | None = None,
+        filled_quantity: int | None = None,
+    ) -> None:
+        """Promote a PENDING_APPROVAL row to OPEN on fill confirmation, or mark ABORTED."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM outcome_ledger WHERE entry_id = ?",
+                (entry_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"Ledger entry not found: {entry_id}")
+            if row["status"] != "PENDING_APPROVAL":
+                return
+            next_price = float(fill_price) if fill_price is not None and fill_price > 0 else row["entry_price"]
+            next_qty = int(filled_quantity) if filled_quantity is not None and filled_quantity > 0 else row["quantity"]
+            next_reason = reason or row["reason"]
+            conn.execute(
+                """
+                UPDATE outcome_ledger
+                SET status = ?, entry_price = ?, quantity = ?, reason = ?
+                WHERE entry_id = ?
+                """,
+                (new_status, next_price, next_qty, next_reason, entry_id),
+            )
 
     def list_open_positions(
         self,

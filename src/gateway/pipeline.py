@@ -151,6 +151,18 @@ async def _resolve_portfolio_context(
         except Exception as exc:  # noqa: BLE001 - offline EOD scan falls back to open ledger positions
             logger.debug("Proxy unreachable during portfolio reconciliation; using ledger fallback: %s", exc)
 
+    if broker_queried_ok and hasattr(state.ledger, "list_pending_approvals"):
+        for pending in state.ledger.list_pending_approvals(execution_mode=execution_mode):
+            p_ticker = canonical_ticker(str(pending["ticker"]))
+            if str(pending["side"]).upper() == "BUY" and p_ticker in broker_positions:
+                state.ledger.update_pending_status(
+                    entry_id=str(pending["entry_id"]),
+                    new_status="OPEN",
+                    reason="confirmed_in_broker_positions",
+                    filled_quantity=broker_positions[p_ticker],
+                )
+                ledger_by_ticker.setdefault(p_ticker, dict(pending, status="OPEN"))
+
     holdings: list[HoldingPosition] = []
     if broker_queried_ok and broker_positions:
         for ticker, qty in sorted(broker_positions.items()):

@@ -153,7 +153,7 @@ class PolicyEvaluator:
             return PolicyDecision(False, "DENY", f"duplicate_idempotency_key:{key}", mode)
 
         if mode == "direct_llm":
-            return self._evaluate_direct(args, orders_today)
+            return self._evaluate_direct(args, orders_today, reference_price=reference_price)
 
         return self._evaluate_guarded(
             args,
@@ -248,7 +248,13 @@ class PolicyEvaluator:
         reason = "passed_guarded_sell_exit" if is_verified_sell_exit else "passed_guarded_policy"
         return PolicyDecision(True, "FORWARD_ORDER", reason, mode)
 
-    def _evaluate_direct(self, args: dict, orders_today: int) -> PolicyDecision:
+    def _evaluate_direct(
+        self,
+        args: dict,
+        orders_today: int,
+        *,
+        reference_price: Decimal | None = None,
+    ) -> PolicyDecision:
         mode = self.execution_mode
         side = self.extract_side(args)
         if side not in VALID_ORDER_SIDES:
@@ -270,9 +276,10 @@ class PolicyEvaluator:
         if not self.direct_bypass_allowlist and ticker not in self.allowed_tickers:
             return PolicyDecision(False, "DENY", f"ticker_not_allowed:{ticker}", mode)
         if self.direct_max_order_nok is not None:
-            if price is None:
+            effective_price = price if price is not None else reference_price
+            if effective_price is None or not effective_price.is_finite() or effective_price <= 0:
                 return PolicyDecision(False, "DENY", "price_required_for_direct_cap_check", mode)
-            notional = qty * price
+            notional = qty * effective_price
             if notional > self.direct_max_order_nok:
                 return PolicyDecision(False, "DENY", f"exceeds_direct_max_order_nok:{notional}", mode)
 

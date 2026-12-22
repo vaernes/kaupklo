@@ -392,3 +392,129 @@ async def test_router_presets_provider_test_endpoint_and_csv_export(
         text = py_file.read_text(encoding="utf-8")
         for needle in banned:
             assert needle not in text, f"Forbidden vendor SDK import {needle!r} in {py_file}"
+
+
+async def test_pending_approval_order_lifecycle_and_reconciliation(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from src.gateway.agents.trader import run_trade_manager_cycle
+    from src.gateway.icm import write_inbox_lead
+    from src.gateway.pipeline import _resolve_portfolio_context
+    from src.gateway.schemas import CatalystVerdict, LeadItem
+
+    ws = tmp_path / "workspace"
+    shutil.copytree(REPO_WORKSPACE, ws)
+    policy_path = tmp_path / "policy.yaml"
+    policy_path.write_text(
+        yaml.safe_dump(
+            {
+                "execution_mode": "guarded_approval",
+                "kill_switch_file": str(tmp_path / "KILL_SWITCH"),
+                "max_order_nok": 5000,
+                "max_orders_per_day": 3,
+                "allowed_order_types": ["LIMIT"],
+                "allowed_tickers": ["EQNR"],
+                "direct_llm": {"confirm_opt_in": False},
+                "cost_model": {"fee_class": "mini", "slippage_bps_per_side": 5.0},
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    state = _build_default_state(
+        providers_path=REPO_ROOT / "config" / "providers.yaml",
+        policy_path=policy_path,
+        workspace_dir=ws,
+        ledger_db_path=tmp_path / "ledger.sqlite",
+        kill_switch_path=tmp_path / "KILL_SWITCH",
+        audit_path=tmp_path / "audit.jsonl",
+    )
+
+    eqnr_df = _make_ohlcv(bars=260, start_price=150.0, daily_step=0.4, end_date="2026-12-22")
+    eqnr_close = float(eqnr_df["Close"].iloc[-1])
+
+    write_inbox_lead(
+        ws,
+        LeadItem(
+            lead_id="2026-12-22_EQNR",
+            ticker="EQNR",
+            direction="BUY",
+            quant_score=1.1,
+            verdict=CatalystVerdict(
+                run_id="2026-12-22",
+                ticker="EQNR",
+                decision="CONFIRM",
+                catalyst_summary="Clean trend",
+                confidence=0.90,
+            ),
+        ),
+    )
+
+    class _PendingBrokerClient:
+        def __init__(self, positions: list[dict]) -> None:
+            self._positions = positions
+
+        async def call_tool(self, name: str, args: dict):
+            if name == "get_quote":
+                return SimpleNamespace(
+                    data={"price": eqnr_close, "bid": eqnr_close - 0.1, "ask": eqnr_close + 0.1}
+                )
+            if name == "place_order":
+                return SimpleNamespace(data={"status": "PENDING_APPROVAL", "order_id": "NN-9001"})
+            if name == "get_positions":
+                return SimpleNamespace(data=self._positions)
+            if name == "get_account_balance":
+                return SimpleNamespace(data={"cash_nok": 100000.0})
+            raise AssertionError(f"Unexpected tool call: {name}")
+
+    # 1. Nordnet returns PENDING_APPROVAL -> ledger logs PENDING_APPROVAL (NOT OPEN)
+    pending_client = _PendingBrokerClient(positions=[])
+    await run_trade_manager_cycle(
+        run_id="2026-12-22",
+        policy=state.load_policy(),
+        ohlcv_by_ticker={"EQNR": eqnr_df},
+        workspace_dir=ws,
+        ledger=state.ledger,
+        mcp_client=pending_client,
+        render_charts=False,
+    )
+    s1 = state.ledger.summarize("guarded_approval")
+    assert s1.open_positions == 0
+    assert s1.pending_approval_count == 1
+    assert len(state.ledger.list_pending_approvals("guarded_approval")) == 1
+
+    # 2. Once broker get_positions confirms the fill, reconciliation promotes PENDING_APPROVAL -> OPEN
+    filled_client = _PendingBrokerClient(positions=[{"ticker": "EQNR", "quantity": 10}])
+    holdings, equity = await _resolve_portfolio_context(
+        state,
+        execution_mode="guarded_approval",
+        fallback_entry_date="2026-12-22",
+        mcp_client=filled_client,
+    )
+    assert equity == 100000.0
+    assert len(holdings) == 1 and holdings[0].ticker == "EQNR" and holdings[0].quantity == 10
+    s2 = state.ledger.summarize("guarded_approval")
+    assert s2.open_positions == 1
+    assert s2.pending_approval_count == 0
+    assert state.ledger.list_open_positions("guarded_approval")[0]["reason"] == "confirmed_in_broker_positions"
+
+    # 3. Verify update_pending_status can also mark a rejected/expired row ABORTED
+    state.ledger.record_event(
+        entry_id="2026-12-23:KOG:BUY_OPEN",
+        run_id="2026-12-23",
+        execution_mode="guarded_approval",
+        strategy_id="trend_momentum_v1",
+        ticker="KOG",
+        side="BUY",
+        status="PENDING_APPROVAL",
+        quantity=5,
+        entry_price=400.0,
+    )
+    state.ledger.update_pending_status(
+        entry_id="2026-12-23:KOG:BUY_OPEN",
+        new_status="ABORTED",
+        reason="expired_unapproved_in_nordnet",
+    )
+    s3 = state.ledger.summarize("guarded_approval")
+    assert s3.pending_approval_count == 0
+    assert s3.denied_or_aborted_count == 1

@@ -291,12 +291,20 @@ async def test_direct_llm_opt_in_outer_ceilings_and_kill_switch(tmp_path: Path) 
         audit_path=audit_path,
     )
     async with Client(confirmed_proxy) as client:
-        # Outer cap requires price when direct_max_order_nok is set
+        # Outer cap estimates MARKET notional from live quote (5 * 3800 = 19000 > 10000)
+        with pytest.raises(ToolError, match="exceeds_direct_max_order_nok:19000"):
+            await client.call_tool(
+                "place_order",
+                {"ticker": "TSLA", "order_type": "MARKET", "quantity": 5},
+            )
+        # Outer cap fails closed if neither order price nor live quote is available
+        state.fail_quote_tickers.add("TSLA")
         with pytest.raises(ToolError, match="price_required_for_direct_cap_check"):
             await client.call_tool(
                 "place_order",
                 {"ticker": "TSLA", "order_type": "MARKET", "quantity": 1},
             )
+        state.fail_quote_tickers.remove("TSLA")
         with pytest.raises(ToolError, match="exceeds_direct_max_order_nok"):
             await client.call_tool(
                 "place_order",

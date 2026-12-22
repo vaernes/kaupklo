@@ -357,7 +357,15 @@ class TradingPolicyMiddleware(Middleware):
                 enforce_price_band=False,
                 held_quantity=held_qty,
             )
-            if not pre.allowed:
+            direct_needs_quote = (
+                self.evaluator.execution_mode == "direct_llm"
+                and self.evaluator.direct_max_order_nok is not None
+                and self.evaluator.resolve_arg(args, "price") is None
+                and pre.reason == "price_required_for_direct_cap_check"
+                and bool(ticker)
+                and self._quote_fetcher is not None
+            )
+            if not pre.allowed and not direct_needs_quote:
                 self._audit(pre.code, name, args, pre.reason)
                 raise ToolError(f"Blocked by policy [{pre.execution_mode}]: {pre.reason}")
 
@@ -380,6 +388,25 @@ class TradingPolicyMiddleware(Middleware):
                 extra = {"reference_price": str(ref_price) if ref_price is not None else None}
                 if held_qty is not None:
                     extra["held_quantity"] = str(held_qty)
+                if not decision.allowed:
+                    self._audit(decision.code, name, args, decision.reason, extra=extra)
+                    raise ToolError(
+                        f"Blocked by policy [{decision.execution_mode}]: {decision.reason}"
+                    )
+            elif direct_needs_quote:
+                assert self._quote_fetcher is not None
+                ref_price = await self._quote_fetcher(ticker)
+                decision = self.evaluator.evaluate(
+                    name,
+                    args,
+                    orders_today=orders_today,
+                    seen_idempotency_keys=seen_keys,
+                    reference_price=ref_price,
+                )
+                extra = {
+                    "reference_price": str(ref_price) if ref_price is not None else None,
+                    "notional_estimated_from_quote": True,
+                }
                 if not decision.allowed:
                     self._audit(decision.code, name, args, decision.reason, extra=extra)
                     raise ToolError(
