@@ -1,43 +1,54 @@
-# Phased Implementation Plan
+# Kaupklo — Implementation Plan & Cutover Checklist
 
-Execute one phase at a time. Confirm tests pass (`pytest -q`) before moving forward.
+**Current release:** `0.3.0-beta.1` — All engineering phases (1–6 and 4B) are complete and verified offline (`ruff check src tests packaging` + `pytest -q`).
 
-## Phase 1 — Fail-Closed FastMCP Proxy & Execution Modes
-- [x] Complete `src/proxy/nordnet_guard.py` with live quote price-band check (±2% vs upstream `get_quote` in `guarded_approval`) and idempotency-key deduplication in `audit.jsonl`.
-- [x] Expand `tests/test_policy_engine.py` / `tests/test_proxy_integration.py` to test full FastMCP middleware integration across all three modes:
-  - `shadow`: order tools return `SHADOW_BLOCK`; read-only tools work.
-  - `guarded_approval`: enforces allowlist, `LIMIT`-only, `max_order_nok`, daily order cap, and `KILL_SWITCH`.
-  - `direct_llm`: fails closed without `confirm_opt_in: true`; when opted in, bypasses allowlist/`LIMIT`-only/standard caps while honoring `KILL_SWITCH`, `audit.jsonl`, and any optional `direct_llm` outer ceilings.
-- [x] Wire `docker-compose.yml` to a local mock or `open-paper-trading-mcp` server for paper testing.
+## Completed Engineering Phases
 
-## Phase 2 — Deterministic Quant Engine, Charts & Honest Outcome Ledger
-- [x] Add standalone `yfinance` + Oslo Børs NewsWeb JSON API (with optional RSS fallback) ingestion (`src/quant/ingest.py`) saving immutable daily snapshots under `workspace/runs/YYYY-MM-DD/`.
-- [x] Wire `src/quant/ledger.py` into every pipeline stage so `EXCLUDED`, `VETOED`, `SHADOW`, `OPEN`, `CLOSED`, and `DENIED` rows are all captured with modeled Nordnet fees, slippage, and SHA-256 input provenance hashes.
-- [x] Add CSV/JSON ledger export tests verifying `gross_r`, `cost_r`, `net_r`, and `mode` breakdowns match hand calculations.
-- [x] Verify `src/quant/render_approval_chart.py` on synthetic OHLCV series.
+### Phase 1 — Fail-Closed FastMCP Proxy & Execution Modes
+- [x] Implemented live quote price-band check (±2% vs. upstream `get_quote` in `guarded_approval`) and `audit.jsonl`-backed idempotency-key deduplication in `src/proxy/nordnet_guard.py` and `src/proxy/policy_eval.py`.
+- [x] Added full `FastMCP` middleware integration tests in `tests/test_proxy_integration.py` covering `shadow`, `guarded_approval`, `direct_llm` (unconfirmed vs. confirmed + outer ceilings), default-deny tool filtering, and `KILL_SWITCH`.
+- [x] Added local paper-trading mock broker (`src/proxy/mock_broker_mcp.py`) wired as `paper-mcp` in `docker-compose.yml` (zero real Nordnet credentials).
 
-## Phase 3 — OpenAI-Compatible Dual Agents & ICM Workspace
-- [x] Implement Market Scout (`src/gateway/agents/scout.py`) returning `CatalystVerdict` and atomically writing `LeadItem` JSONs to `workspace/leads/inbox/`.
-- [x] Implement append-only dossier updater (`src/gateway/icm.py`) preserving human-owned sections and capping the event log at 15 entries.
-- [x] Implement Trade Manager (`src/gateway/agents/trader.py`) supporting both `guarded_approval` (re-verifies quant rules, no web browsing) and opt-in `direct_llm` (autonomous proposals tagged `direct_llm` in ledger & audit log).
-- [x] Verify hot-swapping between two OpenAI-compatible providers via `config/providers.yaml`.
+### Phase 2 — Deterministic Quant Engine, Charts & Honest Outcome Ledger
+- [x] Implemented standalone `yfinance` (`.OL`) and Oslo Børs NewsWeb JSON API (`api3.oslo.oslobors.no/v1/newsreader/list`, with optional `feedparser` RSS fallback) ingestion in `src/quant/ingest.py`, saving immutable SHA-256-hashed snapshots under `workspace/runs/YYYY-MM-DD/`.
+- [x] Wired `src/quant/ledger.py` into `src/quant/trend_engine.py` (`run_quant_pipeline`) so `EXCLUDED`, `VETOED`, `SHADOW`, `OPEN`, `CLOSED`, `ABORTED`, and `DENIED` rows are recorded with modeled Nordnet fees, slippage, and SHA-256 provenance hashes.
+- [x] Added atomic CSV/JSON ledger export methods and verified `gross_r`, `cost_r`, `net_r`, drawdown, and per-`execution_mode` breakdowns against hand calculations in `tests/test_quant_and_ledger_phase2.py`.
+- [x] Verified headless `mplfinance` `BUY` and `SELL` approval chart rendering via `src/quant/render_approval_chart.py`.
 
-## Phase 4 — Trading Gateway Daemon & Web Control UI
-- [x] Expand `src/gateway/app.py` with `APScheduler` heartbeats (17:00 CET scan, 09:05 CET pricing) and WebSocket streaming.
-- [x] Build the localhost Web Control UI (NiceGUI or React + Vite + TradingView Lightweight Charts), including the **Honest Outcome Ledger** tab with `execution_mode` filter and explicit `DIRECT LLM` warning badge when active.
+### Phase 3 — OpenAI-Compatible Dual Agents & ICM Workspace
+- [x] Implemented live hot-swap `OpenAIRouter` (`src/gateway/llm_router.py`) using `OpenAICompatibleProvider` only (zero vendor SDKs).
+- [x] Implemented scoped ICM helpers and append-only dossier updater (`src/gateway/icm.py`) preserving human-owned sections byte-for-byte, capping the event log at 15 entries, and enforcing workspace path-traversal checks.
+- [x] Implemented tool-less Market Scout (`src/gateway/agents/scout.py`) emitting `CatalystVerdict`, failing closed to `VETO` on errors/timeouts, and atomically writing confirmed `LeadItem` JSONs to `workspace/leads/inbox/`.
+- [x] Implemented Trade Manager and opt-in Direct Trader (`src/gateway/agents/trader.py`) with deterministic lead re-verification, LLM-bypassing mandatory exits, post-open spread/gap checks, and `direct_llm` opt-in guard.
+- [x] Verified all agent, ICM, and two-provider hot-swap flows offline in `tests/test_agents_and_icm_phase3.py`.
 
-## Phase 4B — Cross-Platform Desktop App & First-Run Setup Wizard (No Docker / No Python Required)
-- [x] Bundle an embedded Python runtime + native desktop wrapper (PyInstaller `packaging/kaupklo.spec` + `packaging/build_desktop.py` + `.github/workflows/build-desktop.yml` matrix for Linux/Windows/macOS) requiring zero Docker or Python knowledge.
-- [x] Run `kaupklo-guard` and `kaupklo-gateway` as two isolated local OS sidecar processes communicating over `127.0.0.1` (`src/desktop/launcher.py`), storing LLM API keys and broker tokens in the OS Keyring (`src/desktop/secrets.py`) instead of plaintext `.env` files.
-- [x] Add a first-run GUI Setup Wizard (`/ui/setup`, `/api/setup/status`, `/api/setup/complete`) for provider selection, API keys, paper/shadow onboarding, and `policy.yaml` limits while keeping Docker Compose as an optional 24/7 headless server deployment path.
+### Phase 4 — Gateway Daemon & Localhost Web Control UI
+- [x] Expanded `src/gateway/app.py` with `APScheduler` weekday heartbeats (`src/gateway/scheduler.py`: `17:00` and `09:05 Europe/Oslo`), REST control/ledger/lead/dossier/readiness APIs, and WebSocket streaming (`/ws/console`) bound to `127.0.0.1` by default.
+- [x] Built the 6-workspace NiceGUI Control UI (`src/gateway/ui.py`) mounted at `/ui`, including the **Honest Outcome Ledger** tab with `execution_mode` filter, 20-day shadow gate badge, and explicit `DIRECT LLM` warning banner/badge.
+- [x] Verified API, scheduler, WebSocket, and UI mount in `tests/test_gateway_and_ui_phase4.py`.
 
-## Phase 5 — Shadow Mode & Nordnet MCP Beta Cutover
-- [x] Implement 20-trading-day shadow cutover readiness gate (`src/quant/readiness.py`, `/api/readiness`, Control UI badge) and end-to-end daily pipeline wiring (`src/gateway/pipeline.py`).
-- [x] Add configurable `broker_schema` tool & argument alias mapping in `config/policy.yaml`, `src/proxy/policy_eval.py`, and `src/proxy/nordnet_guard.py`.
-- [ ] *(Operator cutover)* Run at least 20 real trading days in `shadow` mode, inspect the Honest Outcome Ledger after modeled Nordnet Mini/Normal fees and slippage, then connect an isolated Nordnet agent account (no margin/credit; `Med din godkjenning` for `guarded_approval`, or explicit `Full autonomi` only on capital reserved for `direct_llm`).
+### Phase 4B — Cross-Platform Desktop App & First-Run Setup Wizard
+- [x] Added PyInstaller spec (`packaging/kaupklo.spec`), build script (`packaging/build_desktop.py`), and multi-OS workflow (`.github/workflows/build-desktop.yml` for Linux, Windows, macOS).
+- [x] Built local OS sidecar supervisor (`src/desktop/launcher.py`, `src/desktop/main.py`) and OS Keyring secret isolation (`src/desktop/secrets.py`, `src/desktop/paths.py`), defaulting first-run desktop installs safely to `shadow` mode while keeping Docker Compose for 24/7 headless deployments.
+- [x] Added the 3-step first-run Setup Wizard (`/ui/setup`, `/api/setup/status`, `/api/setup/complete`) and verified end-to-end in `tests/test_desktop_and_setup_phase4b.py`.
 
-## Phase 6 — Mobile Push & Alert Escalation (Read/Ack-Only, NoOp Default)
-- [x] Implement concrete adapters behind `src/gateway/notifications.py` (`Notifier` protocol):
-  - **SIGNL4** inbound webhook (`POST https://connect.signl4.com/webhook/{teamSecret}`) or REST API v2 with `X-S4-Api-Key` header, optional `X-S4-AlertingScenario`, and outbound ack webhook handling (`/api/notifications/ack/signl4`).
-  - **`ntfy`** and **Telegram** lightweight push alternatives.
-- [x] Keep notifications strictly read/ack-oriented (outbound acks log to `workspace/runs/notification_acks.jsonl` and never execute broker orders).
+### Phase 5 — Shadow Readiness Gate, Schema Mapping & Pipeline Wiring
+- [x] Implemented the 20-trading-day shadow cutover readiness evaluator (`src/quant/readiness.py`, `GET /api/readiness`, Control UI badge).
+- [x] Added configurable `broker_schema` tool/argument aliases in `config/policy.yaml`, `src/proxy/policy_eval.py`, and `src/proxy/nordnet_guard.py`.
+- [x] Wired the end-to-end daily EOD scan and open-pricing pipeline (`src/gateway/pipeline.py`) into `HeartbeatManager` defaults and verified in `tests/test_beta_readiness_and_notifications.py`.
+
+### Phase 6 — Read/Ack-Only Notification Adapters
+- [x] Implemented `Signl4Notifier` (inbound webhook + REST API v2 `X-S4-Api-Key` / `X-S4-AlertingScenario` + outbound ack parser at `POST /api/notifications/ack/signl4`), `NtfyNotifier`, and `TelegramNotifier` behind `Notifier` in `src/gateway/notifications.py`, keeping `NoOpNotifier` as default.
+- [x] Kept notifications strictly read/ack-oriented (acks append to `workspace/runs/notification_acks.jsonl` and never trigger broker orders).
+
+---
+
+## Operator Cutover Checklist (Before Live Capital)
+- [ ] Run at least **20 real trading days in `shadow` mode** and verify `GET /api/readiness` reports `ready_for_live: true`.
+- [ ] Review post-cost expectancy, drawdown, win rate, and R-multiples in the **Honest Outcome Ledger** (Nordnet Mini/Normal fees + slippage included).
+- [ ] Verify exact Nordnet MCP beta tool names and argument schemas against `broker_schema` in `config/policy.yaml`.
+- [ ] Connect an isolated Nordnet agent account with **no margin/credit**: use `Med din godkjenning` for `guarded_approval`, or enable `Full autonomi` / `direct_llm` only with explicitly reserved capital.
+
+## Post-Beta Ideas (Optional)
+- [ ] Package native signed installers (`.msi`/`.exe`, `.dmg`, `.AppImage`) around the PyInstaller desktop bundles.
+- [ ] Add an interactive TradingView Lightweight Charts view alongside the static `mplfinance` approval PNGs.
