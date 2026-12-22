@@ -25,6 +25,11 @@ allowed_tickers:
   - ORK
   - TEL
 
+# Lead Inbox approval workflow before 09:05 Trade Manager execution:
+#   "manual_promote"        -> Only leads explicitly Promoted in the UI execute at 09:05.
+#   "auto_unless_dismissed" -> Scout-confirmed leads execute at 09:05 unless Dismissed.
+lead_approval_mode: "auto_unless_dismissed"
+
 # --- Direct LLM Execution mode settings ---
 # Used ONLY when execution_mode == "direct_llm".
 # Keeps KILL_SWITCH, audit.jsonl, and broker token isolation active.
@@ -32,12 +37,16 @@ direct_llm:
   confirm_opt_in: false          # Must be explicitly set to true to unlock direct_llm
   bypass_allowlist: true         # Let the LLM pick any equity symbol supported by the broker
   bypass_order_type: true        # Allow MARKET or LIMIT orders
-  max_order_nok: null            # Optional outer safety ceiling in NOK (null = rely on broker account balance)
+  max_order_nok: 25000           # Optional outer safety ceiling in NOK (null = rely on broker account balance)
   max_orders_per_day: 20         # Optional daily rate ceiling (null = unlimited)
 
-# --- Honest Outcome Ledger modeled cost assumptions (Nordnet Norway, Dec 2026) ---
+# --- Honest Outcome Ledger modeled cost assumptions (Nordnet Norway) ---
+# Supported fee_class options:
+#   "mini"    (0.15%,  min 29 NOK) | "normal"  (0.049%, min 79 NOK)
+#   "bonus"   (0.040%, min 69 NOK) | "vip"     (0.035%, min 39 NOK)
+#   "student" (0.15%,  min 1 NOK)  | "zero"    (0.0%,   0 NOK baseline)
 cost_model:
-  fee_class: "mini"              # "mini" (0.15%, min 29 NOK) or "normal" (0.049%, min 79 NOK)
+  fee_class: "mini"
   slippage_bps_per_side: 5.0     # Modeled execution slippage per side (basis points)
 
 # Default-deny tool lists: only tools listed below are visible or callable through the proxy

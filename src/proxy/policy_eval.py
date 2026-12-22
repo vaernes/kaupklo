@@ -20,11 +20,14 @@ DecisionCode = Literal["ALLOW_READ", "FORWARD_ORDER", "FORWARD_DIRECT_ORDER", "D
 
 DEFAULT_ORDER_FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "ticker": ("ticker", "symbol", "instrument_id"),
+    "side": ("side", "action", "direction"),
     "order_type": ("order_type", "type"),
     "quantity": ("quantity", "volume", "qty"),
     "price": ("price", "limit_price"),
     "idempotency_key": ("idempotency_key", "client_order_id"),
 }
+
+VALID_ORDER_SIDES = {"BUY", "SELL"}
 
 
 @dataclass(frozen=True)
@@ -71,6 +74,7 @@ class PolicyEvaluator:
         schema_cfg = policy.get("broker_schema") or {}
         self.quote_tool = str(schema_cfg.get("quote_tool", "get_quote"))
         self.quote_ticker_arg = str(schema_cfg.get("quote_ticker_arg", "ticker"))
+        self.positions_tool = str(schema_cfg.get("positions_tool", "get_positions"))
         raw_aliases = schema_cfg.get("order_field_aliases") or {}
         self.order_field_aliases: dict[str, tuple[str, ...]] = {
             canonical: tuple(str(a) for a in (raw_aliases.get(canonical) or defaults))
@@ -86,6 +90,12 @@ class PolicyEvaluator:
     def extract_ticker(self, args: dict) -> str | None:
         raw = self.resolve_arg(args, "ticker")
         return str(raw).strip().upper() if raw is not None and str(raw).strip() else None
+
+    def extract_side(self, args: dict) -> str:
+        raw = self.resolve_arg(args, "side")
+        if raw is None or not str(raw).strip():
+            return "BUY"
+        return str(raw).strip().upper()
 
     def extract_idempotency_key(self, args: dict) -> str | None:
         raw = self.resolve_arg(args, "idempotency_key")
@@ -119,6 +129,7 @@ class PolicyEvaluator:
         reference_price: Decimal | None = None,
         enforce_price_band: bool = False,
         seen_idempotency_keys: set[str] | frozenset[str] | None = None,
+        held_quantity: Decimal | None = None,
     ) -> PolicyDecision:
         mode = self.execution_mode
         if tool_name not in self.allowed_tools:
@@ -149,6 +160,7 @@ class PolicyEvaluator:
             orders_today,
             reference_price=reference_price,
             enforce_price_band=enforce_price_band,
+            held_quantity=held_quantity,
         )
 
     def _parse_order_fields(
@@ -184,37 +196,63 @@ class PolicyEvaluator:
         *,
         reference_price: Decimal | None = None,
         enforce_price_band: bool = False,
+        held_quantity: Decimal | None = None,
     ) -> PolicyDecision:
         mode = self.execution_mode
-        if orders_today >= self.max_orders_per_day:
-            return PolicyDecision(False, "DENY", "daily_order_limit_reached", mode)
+        side = self.extract_side(args)
+        if side not in VALID_ORDER_SIDES:
+            return PolicyDecision(False, "DENY", f"invalid_order_side:{side}", mode)
 
         parsed = self._parse_order_fields(args, require_price=True)
         if parsed is None:
+            if orders_today >= self.max_orders_per_day and side == "BUY":
+                return PolicyDecision(False, "DENY", "daily_order_limit_reached", mode)
             return PolicyDecision(False, "DENY", "invalid_or_missing_order_fields", mode)
         order_type, ticker, qty, price = parsed
         assert price is not None
 
         if order_type not in self.allowed_order_types:
             return PolicyDecision(False, "DENY", f"order_type_not_allowed:{order_type}", mode)
-        if ticker not in self.allowed_tickers:
-            return PolicyDecision(False, "DENY", f"ticker_not_allowed:{ticker}", mode)
         if qty <= 0 or price <= 0:
             return PolicyDecision(False, "DENY", "non_positive_qty_or_price", mode)
 
-        notional = qty * price
-        if notional > self.max_order_nok:
-            return PolicyDecision(False, "DENY", f"exceeds_max_order_nok:{notional}", mode)
+        if side == "SELL" and held_quantity is not None and held_quantity > 0 and qty > held_quantity:
+            return PolicyDecision(
+                False,
+                "DENY",
+                f"sell_exceeds_held_position:{qty}>{held_quantity}",
+                mode,
+            )
+
+        is_verified_sell_exit = (
+            side == "SELL"
+            and held_quantity is not None
+            and held_quantity > 0
+            and qty <= held_quantity
+        )
+
+        if not is_verified_sell_exit:
+            if orders_today >= self.max_orders_per_day:
+                return PolicyDecision(False, "DENY", "daily_order_limit_reached", mode)
+            if ticker not in self.allowed_tickers:
+                return PolicyDecision(False, "DENY", f"ticker_not_allowed:{ticker}", mode)
+            notional = qty * price
+            if notional > self.max_order_nok:
+                return PolicyDecision(False, "DENY", f"exceeds_max_order_nok:{notional}", mode)
 
         if enforce_price_band or reference_price is not None:
             ok, band_reason = self.check_price_band(price, reference_price)
             if not ok:
                 return PolicyDecision(False, "DENY", band_reason, mode)
 
-        return PolicyDecision(True, "FORWARD_ORDER", "passed_guarded_policy", mode)
+        reason = "passed_guarded_sell_exit" if is_verified_sell_exit else "passed_guarded_policy"
+        return PolicyDecision(True, "FORWARD_ORDER", reason, mode)
 
     def _evaluate_direct(self, args: dict, orders_today: int) -> PolicyDecision:
         mode = self.execution_mode
+        side = self.extract_side(args)
+        if side not in VALID_ORDER_SIDES:
+            return PolicyDecision(False, "DENY", f"invalid_order_side:{side}", mode)
         if self.direct_max_orders_per_day is not None and orders_today >= self.direct_max_orders_per_day:
             return PolicyDecision(False, "DENY", "direct_daily_order_limit_reached", mode)
 

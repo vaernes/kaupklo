@@ -6,29 +6,34 @@ providers:
   mistral_cloud:
     base_url: "https://api.mistral.ai/v1"
     api_key_env: "MISTRAL_API_KEY"
+    default_model: "mistral-small-latest"
   local_ollama:
     base_url: "http://host.docker.internal:11434/v1"
     api_key_env: "OLLAMA_DUMMY_KEY"
+    default_model: "llama3.2"
   gemini_compat:
     base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
     api_key_env: "GEMINI_API_KEY"
+    default_model: "gemini-2.5-flash"
   openai_direct:
     base_url: "https://api.openai.com/v1"
     api_key_env: "OPENAI_API_KEY"
+    default_model: "gpt-4.1-mini"
   litellm_gateway:
     base_url: "http://127.0.0.1:4000/v1"
     api_key_env: "LITELLM_API_KEY"
+    default_model: "gpt-4.1-mini"
 
 agent_models:
   market_scout:
     provider: "mistral_cloud"
-    model: "mistral-5-nano-preview"
+    model: "mistral-small-latest"
     temperature: 0.1
   trade_manager:
     provider: "mistral_cloud"
-    model: "mistral-5-flash-preview"
+    model: "mistral-medium-latest"
     temperature: 0.0
   direct_trader:
     provider: "mistral_cloud"
-    model: "mistral-5-flash-preview"
+    model: "mistral-medium-latest"
     temperature: 0.2

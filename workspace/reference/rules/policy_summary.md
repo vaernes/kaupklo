@@ -2,8 +2,9 @@
 
 > Runtime enforcement lives exclusively in `config/policy.yaml` inside `nordnet-guard`.
 
-- **Default `execution_mode`:** `guarded_approval`
+- **Default `execution_mode`:** `guarded_approval` (live-reloaded by `nordnet-guard` when `config/policy.yaml` changes)
 - **Available modes:** `shadow` | `guarded_approval` | `direct_llm` (requires `direct_llm.confirm_opt_in: true`)
-- **Guarded caps:** 5,000 NOK max order, 3 orders/UTC day, `LIMIT`-only, ±2.0% live price band, allowlist (`EQNR`, `DNB`, `KOG`, `MOWI`, `ORK`, `TEL`)
+- **Lead approval options (`lead_approval_mode`):** `manual_promote` (09:05 trades only user-promoted leads in `leads/approved/`) | `auto_unless_dismissed` (09:05 trades promoted and pending inbox leads unless dismissed)
+- **Guarded caps:** 5,000 NOK max `BUY` order, 3 `BUY` orders/Oslo day, `LIMIT`-only, ±2.0% live price band, allowlist (`EQNR`, `DNB`, `KOG`, `MOWI`, `ORK`, `TEL`). Verified position-closing `SELL` exits (`qty <= held_quantity`) are exempt from `max_order_nok`, `max_orders_per_day`, and `allowed_tickers` while still enforcing `LIMIT`-only and ±2.0% live price band.
 - **Direct LLM caps (when opted in):** Bypass allowlist & `LIMIT`-only; optional `max_order_nok` (`null`) & `max_orders_per_day` (`20`); `KILL_SWITCH` + `audit.jsonl` remain active.
-- **Modeled fee class:** Nordnet Mini (`0.15%`, min `29 NOK`/side) + `5 bps` slippage/side.
+- **Modeled fee classes (`cost_model.fee_class`):** `mini` (`0.15%`, min `29 NOK`), `normal` (`0.049%`, min `79 NOK`), `bonus` (`0.040%`, min `69 NOK`), `vip` (`0.035%`, min `39 NOK`), `student` (`0.15%`, min `1 NOK`), `zero` (`0%`, `0 NOK` baseline) + configurable slippage (`5 bps`/side default).

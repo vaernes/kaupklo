@@ -22,11 +22,15 @@ from pydantic_ai import Agent
 
 from src.desktop.secrets import SecretStore
 from src.gateway.icm import (
+    VALID_LEAD_APPROVAL_MODES,
     AgentRole,
+    LeadApprovalMode,
     atomic_write_text,
+    list_approved_leads,
     list_inbox_leads,
     load_agent_context,
     move_lead_to_reviewed,
+    promote_inbox_lead,
     resolve_workspace_path,
     sanitize_identifier,
     sanitize_ticker,
@@ -40,7 +44,12 @@ from src.gateway.notifications import (
 )
 from src.gateway.scheduler import HeartbeatManager
 from src.gateway.ui import mount_control_ui
-from src.quant.ledger import FeeClass, HonestOutcomeLedger
+from src.quant.ledger import (
+    FeeClass,
+    HonestOutcomeLedger,
+    compare_fee_models,
+    normalize_fee_class,
+)
 from src.quant.readiness import evaluate_shadow_readiness
 
 ChatStreamHandler = Callable[
@@ -80,6 +89,9 @@ class SetupWizardRequest(BaseModel):
     model: str
     api_key: str | None = None
     execution_mode: Literal["shadow", "guarded_approval"] = "shadow"
+    lead_approval_mode: LeadApprovalMode = "auto_unless_dismissed"
+    fee_class: FeeClass = "mini"
+    slippage_bps_per_side: float = Field(default=5.0, ge=0.0, le=200.0)
     max_order_nok: int = Field(default=5000, gt=0)
     max_orders_per_day: int = Field(default=3, gt=0)
     allowed_tickers: list[str] = Field(
@@ -88,6 +100,17 @@ class SetupWizardRequest(BaseModel):
     broker_mode: Literal["paper", "nordnet_mcp"] = "paper"
     nordnet_mcp_url: str | None = None
     nordnet_mcp_token: str | None = None
+
+
+class PolicyPreferencesRequest(BaseModel):
+    lead_approval_mode: LeadApprovalMode | None = None
+    fee_class: FeeClass | None = None
+    slippage_bps_per_side: float | None = Field(default=None, ge=0.0, le=200.0)
+
+
+class ProviderTestRequest(BaseModel):
+    provider: str
+    api_key: str | None = None
 
 
 @dataclass
@@ -125,13 +148,29 @@ class GatewayState:
         confirm = bool((raw.get("direct_llm") or {}).get("confirm_opt_in", False))
         return mode, confirm
 
+    def lead_approval_mode(self) -> LeadApprovalMode:
+        raw = self.load_policy()
+        val = str(raw.get("lead_approval_mode", "auto_unless_dismissed")).strip().lower()
+        if val in VALID_LEAD_APPROVAL_MODES:
+            return val  # type: ignore[return-value]
+        return "auto_unless_dismissed"
+
+    def sync_cost_model(self) -> tuple[FeeClass, float]:
+        fee_class, slippage = _load_cost_model(self.policy_path)
+        self.ledger.fee_class = fee_class
+        self.ledger.slippage_bps_per_side = slippage
+        return fee_class, slippage
+
 
 def _load_cost_model(policy_path: Path) -> tuple[FeeClass, float]:
     if not policy_path.exists():
         return "mini", 5.0
     raw = yaml.safe_load(policy_path.read_text(encoding="utf-8")) or {}
     cost_cfg = raw.get("cost_model") or {}
-    fee_class: FeeClass = "normal" if cost_cfg.get("fee_class") == "normal" else "mini"
+    try:
+        fee_class = normalize_fee_class(cost_cfg.get("fee_class"), default="mini")
+    except ValueError:
+        fee_class = "mini"
     slippage = float(cost_cfg.get("slippage_bps_per_side", 5.0))
     return fee_class, slippage
 
@@ -233,10 +272,14 @@ def create_app(
     @application.get("/api/health")
     def health() -> dict[str, Any]:
         mode, confirm = gw.execution_mode_info()
+        fee_class, slippage = gw.sync_cost_model()
         return {
             "status": "ok",
             "execution_mode": mode,
             "direct_llm_confirmed": confirm,
+            "lead_approval_mode": gw.lead_approval_mode(),
+            "fee_class": fee_class,
+            "slippage_bps_per_side": slippage,
             "kill_switch_active": gw.kill_switch_path.exists(),
             "providers": gw.router.list_providers(),
             "notifier_backend": gw.notifier_backend,
@@ -271,9 +314,77 @@ def create_app(
     def ledger_rows(limit: int = 100, execution_mode: str | None = None) -> list[dict[str, Any]]:
         return gw.ledger.list_rows(limit=limit, execution_mode=execution_mode)
 
+    @application.get("/api/ledger/export/csv")
+    def export_ledger_csv(execution_mode: str | None = None) -> FileResponse:
+        safe_mode = execution_mode.strip().lower() if execution_mode else None
+        if safe_mode and safe_mode not in {"shadow", "guarded_approval", "direct_llm"}:
+            raise HTTPException(status_code=400, detail=f"Invalid execution_mode: {execution_mode}")
+        tag = safe_mode or "all"
+        filename = f"kaupklo_ledger_{tag}.csv"
+        out_path = gw.workspace_dir / "runs" / "exports" / filename
+        gw.ledger.export_csv(out_path, execution_mode=safe_mode)
+        return FileResponse(out_path, media_type="text/csv", filename=filename)
+
     @application.get("/api/readiness")
-    def shadow_readiness(min_days: int = 20) -> dict[str, Any]:
-        return asdict(evaluate_shadow_readiness(gw.ledger, min_trading_days=min_days))
+    def shadow_readiness(
+        min_days: int = 20,
+        min_closed_trades: int = 0,
+        require_positive_expectancy: bool = False,
+    ) -> dict[str, Any]:
+        return asdict(
+            evaluate_shadow_readiness(
+                gw.ledger,
+                min_trading_days=min_days,
+                min_closed_trades=min_closed_trades,
+                require_positive_expectancy=require_positive_expectancy,
+            )
+        )
+
+    @application.get("/api/cost-impact")
+    def cost_impact(
+        order_nok: float | None = None,
+        risk_nok: float = 300.0,
+        fee_class: str | None = None,
+        slippage_bps: float | None = None,
+    ) -> dict[str, Any]:
+        pol = gw.load_policy()
+        cur_fee, cur_slip = gw.sync_cost_model()
+        try:
+            chosen_fee = normalize_fee_class(fee_class, default=cur_fee) if fee_class else cur_fee
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        effective_order = (
+            float(order_nok)
+            if order_nok is not None
+            else float(pol.get("max_order_nok", 5000.0))
+        )
+        effective_slip = float(slippage_bps) if slippage_bps is not None else cur_slip
+        return compare_fee_models(
+            effective_order,
+            active_fee_class=chosen_fee,
+            slippage_bps_per_side=effective_slip,
+            planned_risk_nok=risk_nok,
+        )
+
+    @application.post("/api/policy/preferences")
+    def update_policy_preferences(req: PolicyPreferencesRequest) -> dict[str, Any]:
+        raw_pol = gw.load_policy()
+        if req.lead_approval_mode is not None:
+            raw_pol["lead_approval_mode"] = req.lead_approval_mode
+        cost_cfg = dict(raw_pol.get("cost_model") or {})
+        if req.fee_class is not None:
+            cost_cfg["fee_class"] = req.fee_class
+        if req.slippage_bps_per_side is not None:
+            cost_cfg["slippage_bps_per_side"] = float(req.slippage_bps_per_side)
+        if cost_cfg:
+            raw_pol["cost_model"] = cost_cfg
+        atomic_write_text(gw.policy_path, yaml.safe_dump(raw_pol, sort_keys=False))
+        fee_class, slippage = gw.sync_cost_model()
+        return {
+            "lead_approval_mode": gw.lead_approval_mode(),
+            "fee_class": fee_class,
+            "slippage_bps_per_side": slippage,
+        }
 
     @application.post("/api/notifications/test")
     async def test_notification() -> dict[str, Any]:
@@ -301,6 +412,10 @@ def create_app(
     def get_inbox_leads() -> list[dict[str, Any]]:
         return [lead.model_dump(mode="json") for lead in list_inbox_leads(gw.workspace_dir)]
 
+    @application.get("/api/leads/approved")
+    def get_approved_leads() -> list[dict[str, Any]]:
+        return [lead.model_dump(mode="json") for lead in list_approved_leads(gw.workspace_dir)]
+
     @application.post("/api/leads/{lead_id}/action")
     def act_on_lead(lead_id: str, req: LeadActionRequest) -> dict[str, Any]:
         try:
@@ -308,28 +423,36 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        target = next((item for item in list_inbox_leads(gw.workspace_dir) if item.lead_id == safe_id), None)
+        inbox_match = next(
+            (item for item in list_inbox_leads(gw.workspace_dir) if item.lead_id == safe_id),
+            None,
+        )
+        approved_match = next(
+            (item for item in list_approved_leads(gw.workspace_dir) if item.lead_id == safe_id),
+            None,
+        )
+        target = inbox_match or approved_match
         if target is None:
             raise HTTPException(status_code=404, detail=f"Lead not found in inbox: {safe_id}")
 
-        new_status: Literal["APPROVED", "REJECTED"] = (
-            "APPROVED" if req.action == "promote" else "REJECTED"
+        if req.action == "promote":
+            dest = promote_inbox_lead(gw.workspace_dir, target)
+            return {"lead_id": safe_id, "status": "APPROVED", "path": str(dest)}
+
+        dest = move_lead_to_reviewed(gw.workspace_dir, target, "REJECTED")
+        mode, _ = gw.execution_mode_info()
+        gw.ledger.record_event(
+            entry_id=f"{safe_id}:UI_DISMISS",
+            run_id=target.verdict.run_id,
+            execution_mode=mode,  # type: ignore[arg-type]
+            strategy_id="trend_momentum_v1",
+            ticker=target.ticker,
+            side="BUY",
+            status="VETOED",
+            reason="user_dismissed_in_ui",
+            provenance_payload={"lead_id": safe_id, "action": "dismiss"},
         )
-        dest = move_lead_to_reviewed(gw.workspace_dir, target, new_status)
-        if req.action == "dismiss":
-            mode, _ = gw.execution_mode_info()
-            gw.ledger.record_event(
-                entry_id=f"{safe_id}:UI_DISMISS",
-                run_id=target.verdict.run_id,
-                execution_mode=mode,  # type: ignore[arg-type]
-                strategy_id="trend_momentum_v1",
-                ticker=target.ticker,
-                side="BUY",
-                status="VETOED",
-                reason="user_dismissed_in_ui",
-                provenance_payload={"lead_id": safe_id, "action": "dismiss"},
-            )
-        return {"lead_id": safe_id, "status": new_status, "path": str(dest)}
+        return {"lead_id": safe_id, "status": "REJECTED", "path": str(dest)}
 
     @application.get("/api/orders/staged")
     def get_staged_orders(run_id: str | None = None) -> dict[str, Any]:
@@ -493,13 +616,19 @@ def create_app(
 
         raw_pol = gw.load_policy()
         raw_pol["execution_mode"] = req.execution_mode
+        raw_pol["lead_approval_mode"] = req.lead_approval_mode
         raw_pol["max_order_nok"] = req.max_order_nok
         raw_pol["max_orders_per_day"] = req.max_orders_per_day
         raw_pol["allowed_tickers"] = clean_tickers
+        cost_cfg = dict(raw_pol.get("cost_model") or {})
+        cost_cfg["fee_class"] = req.fee_class
+        cost_cfg["slippage_bps_per_side"] = float(req.slippage_bps_per_side)
+        raw_pol["cost_model"] = cost_cfg
         direct_cfg = dict(raw_pol.get("direct_llm") or {})
         direct_cfg["confirm_opt_in"] = False
         raw_pol["direct_llm"] = direct_cfg
         atomic_write_text(gw.policy_path, yaml.safe_dump(raw_pol, sort_keys=False))
+        gw.sync_cost_model()
 
         marker = gw.effective_setup_marker()
         marker_payload = {
@@ -530,6 +659,7 @@ def create_app(
                 {
                     "name": name,
                     "base_url": cfg.get("base_url"),
+                    "default_model": gw.router.default_model_for_provider(name),
                     "api_key_env": env_name,
                     "api_key_configured": bool(os.environ.get(env_name, "")) if env_name else False,
                 }
@@ -542,6 +672,13 @@ def create_app(
                 "active" if gw.notifier_backend.strip().lower() not in {"", "noop", "disabled"} else "disabled_noop"
             ),
         }
+
+    @application.post("/api/providers/test")
+    async def test_provider_endpoint(req: ProviderTestRequest) -> dict[str, Any]:
+        return await gw.router.test_provider_connection(
+            req.provider.strip(),
+            api_key_override=req.api_key,
+        )
 
     @application.websocket("/ws/console")
     async def agent_console_ws(websocket: WebSocket) -> None:

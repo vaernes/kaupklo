@@ -16,19 +16,66 @@ import sqlite3
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 ExecutionMode = Literal["shadow", "guarded_approval", "direct_llm"]
 OutcomeStatus = Literal["OPEN", "CLOSED", "VETOED", "EXCLUDED", "SHADOW", "ABORTED", "DENIED"]
-FeeClass = Literal["mini", "normal"]
+FeeClass = Literal["mini", "normal", "bonus", "vip", "student", "zero"]
 
-# Nordnet Norway Nordic equity fee schedule (checked Dec 2026):
-# - Mini:   0.15% commission, minimum 29 NOK per side (break-even vs % at 19,333 NOK)
-# - Normal: 0.049% commission, minimum 79 NOK per side
+# Nordnet Norway Nordic equity fee schedule (Oslo Børs / Nordic markets):
+# - Mini:    0.15% commission, minimum 29 NOK per side (break-even vs % at 19,333 NOK)
+# - Normal:  0.049% commission, minimum 79 NOK per side (0-15 trades/mo; cheaper than Mini > 52,667 NOK)
+# - Bonus:   0.040% commission, minimum 69 NOK per side (16-30 trades/mo; cheaper than Mini > 46,000 NOK)
+# - VIP:     0.035% commission, minimum 39 NOK per side (31+ trades/mo; cheaper than Mini > 26,000 NOK)
+# - Student: 0.15% commission, minimum 1 NOK per side (eligible students under 25)
+# - Zero:    0.00% commission, 0 NOK minimum (slippage-only baseline)
 NORDNET_FEE_SCHEDULE: dict[str, tuple[float, float]] = {
     "mini": (0.0015, 29.0),
     "normal": (0.00049, 79.0),
+    "bonus": (0.0004, 69.0),
+    "vip": (0.00035, 39.0),
+    "student": (0.0015, 1.0),
+    "zero": (0.0, 0.0),
 }
+
+NORDNET_FEE_METADATA: dict[str, dict[str, str]] = {
+    "mini": {
+        "label": "Nordnet Mini (0.15%, min 29 NOK)",
+        "description": "Best for smaller tickets up to ~52,667 NOK; must be selected manually.",
+    },
+    "normal": {
+        "label": "Nordnet Normal (0.049%, min 79 NOK)",
+        "description": "Default tier (0-15 trades/mo). Cheaper than Mini above ~52,667 NOK.",
+    },
+    "bonus": {
+        "label": "Nordnet Bonus (0.040%, min 69 NOK)",
+        "description": "Active tier (16-30 trades/mo). Cheaper than Mini above ~46,000 NOK.",
+    },
+    "vip": {
+        "label": "Nordnet VIP (0.035%, min 39 NOK)",
+        "description": "High-activity tier (31+ trades/mo). Cheaper than Mini above ~26,000 NOK.",
+    },
+    "student": {
+        "label": "Nordnet Student (0.15%, min 1 NOK)",
+        "description": "Eligible students under 25; removes minimum-fee drag on small orders.",
+    },
+    "zero": {
+        "label": "Zero Commission (0%, 0 NOK)",
+        "description": "Slippage-only baseline for measuring pure brokerage fee impact.",
+    },
+}
+
+STANDARD_NORDNET_TIERS: tuple[FeeClass, ...] = ("mini", "normal", "bonus", "vip")
+
+
+def normalize_fee_class(value: str | None, *, default: FeeClass = "mini") -> FeeClass:
+    if value is None or not str(value).strip():
+        return default
+    cleaned = str(value).strip().lower()
+    if cleaned not in NORDNET_FEE_SCHEDULE:
+        valid = ", ".join(NORDNET_FEE_SCHEDULE.keys())
+        raise ValueError(f"Unsupported fee_class {value!r}; expected one of: {valid}")
+    return cleaned  # type: ignore[return-value]
 
 LEDGER_COLUMNS: list[str] = [
     "id",
@@ -77,6 +124,118 @@ def compute_round_trip_cost_nok(
     slip_rate = slippage_bps_per_side / 10_000.0
     slippage = (entry_notional_nok + exit_notional_nok) * slip_rate
     return round(entry_fee + exit_fee + slippage, 2)
+
+
+@dataclass(frozen=True)
+class FeeImpactEstimate:
+    fee_class: FeeClass
+    label: str
+    description: str
+    order_nok: float
+    rate_pct: float
+    min_fee_nok: float
+    min_fee_breakeven_nok: float
+    one_way_fee_nok: float
+    round_trip_fee_nok: float
+    round_trip_slippage_nok: float
+    round_trip_total_cost_nok: float
+    breakeven_move_pct: float
+    cost_r: float | None
+    min_fee_binding: bool
+    high_drag_warning: bool
+
+
+def estimate_fee_impact(
+    order_nok: float,
+    *,
+    fee_class: FeeClass = "mini",
+    slippage_bps_per_side: float = 5.0,
+    planned_risk_nok: float | None = 300.0,
+) -> FeeImpactEstimate:
+    """Compute one-way/round-trip cost, break-even %, and R-drag for an order size."""
+    fc = normalize_fee_class(fee_class)
+    notional = max(0.0, float(order_nok))
+    slip_bps = max(0.0, float(slippage_bps_per_side))
+    rate, min_fee = NORDNET_FEE_SCHEDULE[fc]
+    meta = NORDNET_FEE_METADATA[fc]
+
+    one_way_fee = compute_nordnet_fee_nok(notional, fc)
+    rt_fee = round(one_way_fee * 2.0, 2)
+    rt_slip = round(notional * 2.0 * (slip_bps / 10_000.0), 2)
+    rt_total = compute_round_trip_cost_nok(
+        notional,
+        notional,
+        fee_class=fc,
+        slippage_bps_per_side=slip_bps,
+    )
+    breakeven_pct = round((rt_total / notional) * 100.0, 3) if notional > 0 else 0.0
+    cost_r = (
+        round(rt_total / float(planned_risk_nok), 4)
+        if planned_risk_nok is not None and float(planned_risk_nok) > 0 and notional > 0
+        else None
+    )
+    breakeven_nok = round(min_fee / rate, 2) if rate > 0 and min_fee > 0 else 0.0
+    min_binding = bool(notional > 0 and min_fee > 0 and (notional * rate) < min_fee)
+    high_drag = bool(
+        notional > 0 and ((cost_r is not None and cost_r > 0.15) or breakeven_pct > 1.0)
+    )
+    return FeeImpactEstimate(
+        fee_class=fc,
+        label=meta["label"],
+        description=meta["description"],
+        order_nok=round(notional, 2),
+        rate_pct=round(rate * 100.0, 4),
+        min_fee_nok=min_fee,
+        min_fee_breakeven_nok=breakeven_nok,
+        one_way_fee_nok=one_way_fee,
+        round_trip_fee_nok=rt_fee,
+        round_trip_slippage_nok=rt_slip,
+        round_trip_total_cost_nok=rt_total,
+        breakeven_move_pct=breakeven_pct,
+        cost_r=cost_r,
+        min_fee_binding=min_binding,
+        high_drag_warning=high_drag,
+    )
+
+
+def compare_fee_models(
+    order_nok: float,
+    *,
+    active_fee_class: FeeClass = "mini",
+    slippage_bps_per_side: float = 5.0,
+    planned_risk_nok: float | None = 300.0,
+) -> dict[str, Any]:
+    """Compare all supported fee models side-by-side at a target order size."""
+    active_fc = normalize_fee_class(active_fee_class)
+    models = [
+        estimate_fee_impact(
+            order_nok,
+            fee_class=fc,  # type: ignore[arg-type]
+            slippage_bps_per_side=slippage_bps_per_side,
+            planned_risk_nok=planned_risk_nok,
+        )
+        for fc in NORDNET_FEE_SCHEDULE
+    ]
+    by_class = {m.fee_class: m for m in models}
+    active = by_class[active_fc]
+    cheapest_std = min(
+        (by_class[t] for t in STANDARD_NORDNET_TIERS),
+        key=lambda m: (m.round_trip_total_cost_nok, m.min_fee_nok),
+    )
+    savings_vs_normal = round(
+        by_class["normal"].round_trip_total_cost_nok - active.round_trip_total_cost_nok,
+        2,
+    )
+    return {
+        "order_nok": round(max(0.0, float(order_nok)), 2),
+        "planned_risk_nok": planned_risk_nok,
+        "slippage_bps_per_side": float(slippage_bps_per_side),
+        "active_fee_class": active_fc,
+        "active": asdict(active),
+        "cheapest_standard_tier": cheapest_std.fee_class,
+        "savings_vs_normal_nok": savings_vs_normal,
+        "models": [asdict(m) for m in models],
+    }
 
 
 def compute_provenance_hash(payload: dict) -> str:
@@ -338,6 +497,27 @@ class HonestOutcomeLedger:
             max_drawdown_nok=round(max_dd, 2),
             shadow_count=shadow_count,
         )
+
+    def list_open_positions(
+        self,
+        execution_mode: str | None = None,
+        *,
+        include_shadow: bool = False,
+    ) -> list[dict]:
+        """Return currently OPEN BUY rows (and optionally unclosed SHADOW BUY rows)."""
+        statuses = "('OPEN', 'SHADOW')" if include_shadow else "('OPEN')"
+        query = (
+            f"SELECT * FROM outcome_ledger "
+            f"WHERE status IN {statuses} AND side = 'BUY' "
+            f"AND closed_at IS NULL AND quantity IS NOT NULL AND entry_price IS NOT NULL"
+        )
+        params: list[Any] = []
+        if execution_mode:
+            query += " AND execution_mode = ?"
+            params.append(execution_mode)
+        query += " ORDER BY id ASC"
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(query, tuple(params)).fetchall()]
 
     def list_rows(self, limit: int = 100, execution_mode: str | None = None) -> list[dict]:
         query = "SELECT * FROM outcome_ledger"

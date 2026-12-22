@@ -11,9 +11,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 import yaml
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai_compatible import OpenAICompatibleProvider
+
+DEFAULT_PROVIDER_MODELS: dict[str, str] = {
+    "mistral_cloud": "mistral-small-latest",
+    "local_ollama": "llama3.2",
+    "gemini_compat": "gemini-2.5-flash",
+    "openai_direct": "gpt-4.1-mini",
+    "litellm_gateway": "gpt-4.1-mini",
+}
 
 
 @dataclass(frozen=True)
@@ -46,6 +55,102 @@ class OpenAIRouter:
     def list_providers(self) -> list[str]:
         self._ensure_fresh()
         return sorted(self._raw.get("providers", {}).keys())
+
+    def default_model_for_provider(self, provider_name: str) -> str:
+        self._ensure_fresh()
+        provider_cfg = (self._raw.get("providers") or {}).get(provider_name) or {}
+        configured = provider_cfg.get("default_model")
+        if isinstance(configured, str) and configured.strip():
+            return configured.strip()
+        for agent_cfg in (self._raw.get("agent_models") or {}).values():
+            if isinstance(agent_cfg, dict) and agent_cfg.get("provider") == provider_name:
+                model_val = agent_cfg.get("model")
+                if isinstance(model_val, str) and model_val.strip():
+                    return model_val.strip()
+        return DEFAULT_PROVIDER_MODELS.get(provider_name, "gpt-4.1-mini")
+
+    async def test_provider_connection(
+        self,
+        provider_name: str,
+        *,
+        api_key_override: str | None = None,
+        timeout_sec: float = 8.0,
+        http_client: Any = None,
+    ) -> dict[str, Any]:
+        """Probe an OpenAI-compatible provider's /models endpoint without vendor SDKs."""
+        self._ensure_fresh()
+        providers_map = self._raw.get("providers") or {}
+        if provider_name not in providers_map:
+            return {
+                "ok": False,
+                "provider": provider_name,
+                "status_code": None,
+                "detail": f"Unknown provider: {provider_name}",
+                "models_sample": [],
+            }
+
+        provider_cfg = providers_map[provider_name]
+        base_url = str(provider_cfg["base_url"]).rstrip("/")
+        api_key_env = str(provider_cfg.get("api_key_env", ""))
+        api_key = (
+            api_key_override.strip()
+            if api_key_override and api_key_override.strip()
+            else os.environ.get(api_key_env, "")
+        )
+        if not api_key and provider_name != "local_ollama":
+            return {
+                "ok": False,
+                "provider": provider_name,
+                "status_code": None,
+                "detail": f"Missing API key ({api_key_env})",
+                "models_sample": [],
+            }
+
+        headers = {"Accept": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+
+        owns_client = http_client is None
+        client = http_client or httpx.AsyncClient(timeout=timeout_sec)
+        try:
+            resp = await client.get(f"{base_url}/models", headers=headers)
+            if 200 <= resp.status_code < 300:
+                sample: list[str] = []
+                try:
+                    data = resp.json().get("data") or []
+                    if isinstance(data, list):
+                        sample = [
+                            str(item.get("id"))
+                            for item in data[:8]
+                            if isinstance(item, dict) and item.get("id")
+                        ]
+                except Exception as exc:  # noqa: BLE001 - still report HTTP 2xx success
+                    sample = [f"(unparsed:{type(exc).__name__})"]
+                return {
+                    "ok": True,
+                    "provider": provider_name,
+                    "status_code": resp.status_code,
+                    "detail": f"Connected ({len(sample)} sample models returned)",
+                    "models_sample": sample,
+                }
+            return {
+                "ok": False,
+                "provider": provider_name,
+                "status_code": resp.status_code,
+                "detail": f"HTTP {resp.status_code} from {base_url}/models",
+                "models_sample": [],
+            }
+        except Exception as exc:  # noqa: BLE001 - return user-facing diagnostic string
+            return {
+                "ok": False,
+                "provider": provider_name,
+                "status_code": None,
+                "detail": f"{type(exc).__name__}: {exc}",
+                "models_sample": [],
+            }
+        finally:
+            if owns_client:
+                await client.aclose()
 
     def default_selection(self, agent_role: str) -> ModelSelection:
         self._ensure_fresh()

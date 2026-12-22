@@ -10,8 +10,9 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -178,7 +179,7 @@ def fetch_yfinance_ohlcv(
         start=start.isoformat(),
         end=(end + timedelta(days=1)).isoformat(),
         interval="1d",
-        auto_adjust=False,
+        auto_adjust=True,
     )
     return normalize_ohlcv_df(raw, ticker)
 
@@ -355,6 +356,142 @@ def fetch_newsweb_message_body(
     finally:
         if owns_client:
             http.close()
+
+
+_ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+_EARNINGS_KEYWORDS = (
+    "financial calendar",
+    "quarterly",
+    "q1",
+    "q2",
+    "q3",
+    "q4",
+    "half yearly",
+    "annual report",
+)
+
+
+def hydrate_newsweb_bodies(
+    announcements: Sequence[NewsAnnouncement],
+    tickers: Collection[str],
+    *,
+    client: httpx.Client | None = None,
+    api_base: str = DEFAULT_NEWSWEB_API_URL,
+    max_per_ticker: int = 5,
+    timeout: float = 10.0,
+) -> list[NewsAnnouncement]:
+    """Fetch full disclosure bodies for recent NewsWeb JSON items on selected tickers."""
+    wanted = {canonical_ticker(t) for t in tickers if str(t).strip()}
+    if not wanted or not announcements:
+        return list(announcements)
+
+    owns_client = client is None
+    http = client or httpx.Client(
+        timeout=timeout,
+        headers={"User-Agent": "Kaupklo/0.3", "Accept": "application/json"},
+    )
+    fetched_counts: dict[str, int] = {}
+    hydrated: list[NewsAnnouncement] = []
+    try:
+        for ann in announcements:
+            canon = canonical_ticker(ann.ticker)
+            if (
+                canon in wanted
+                and ann.body is None
+                and ann.source == "newsweb_json"
+                and fetched_counts.get(canon, 0) < max_per_ticker
+            ):
+                fetched_counts[canon] = fetched_counts.get(canon, 0) + 1
+                try:
+                    body = fetch_newsweb_message_body(
+                        ann.message_id,
+                        client=http,
+                        api_base=api_base,
+                        timeout=timeout,
+                    )
+                    if body:
+                        hydrated.append(ann.model_copy(update={"body": body}))
+                        continue
+                except Exception as exc:  # noqa: BLE001 - degrade gracefully per filing
+                    logger.debug(
+                        "Failed to hydrate NewsWeb body for %s/%s: %s",
+                        canon,
+                        ann.message_id,
+                        exc,
+                    )
+            hydrated.append(ann)
+    finally:
+        if owns_client:
+            http.close()
+    return hydrated
+
+
+def detect_earnings_blackout_tickers(
+    tickers: Sequence[str],
+    announcements: Sequence[NewsAnnouncement],
+    target_date: date,
+    *,
+    lookahead_days: int = 2,
+    check_yfinance_calendar: bool = False,
+) -> set[str]:
+    """Identify tickers with scheduled earnings/results within the blackout window."""
+    wanted = {canonical_ticker(t) for t in tickers if str(t).strip()}
+    window_end = target_date + timedelta(days=lookahead_days + 2)
+    flagged: set[str] = set()
+
+    for ann in announcements:
+        canon = canonical_ticker(ann.ticker)
+        if canon not in wanted:
+            continue
+        haystack = " ".join(
+            [
+                ann.title,
+                *(c.category_en for c in ann.categories),
+                *(c.category_no for c in ann.categories),
+            ]
+        ).lower()
+        if not any(kw in haystack for kw in _EARNINGS_KEYWORDS):
+            continue
+        text_to_scan = f"{ann.title} {ann.body or ''}"
+        for match in _ISO_DATE_RE.findall(text_to_scan):
+            try:
+                parsed_dt = date.fromisoformat(match)
+            except ValueError:
+                continue
+            if target_date <= parsed_dt <= window_end:
+                flagged.add(canon)
+                break
+
+    if check_yfinance_calendar:
+        try:
+            import yfinance as yf
+        except Exception as exc:  # noqa: BLE001 - optional live calendar lookup
+            logger.debug("yfinance unavailable for earnings calendar check: %s", exc)
+            return flagged
+
+        for canon in sorted(wanted - flagged):
+            try:
+                cal = yf.Ticker(to_yahoo_symbol(canon)).calendar
+                if not isinstance(cal, Mapping):
+                    continue
+                raw_dates = cal.get("Earnings Date")
+                if raw_dates is None:
+                    continue
+                items = raw_dates if isinstance(raw_dates, (list, tuple)) else [raw_dates]
+                for item in items:
+                    if hasattr(item, "date") and callable(item.date):
+                        ed = item.date()
+                    elif isinstance(item, date):
+                        ed = item
+                    else:
+                        ed = date.fromisoformat(str(item)[:10])
+                    if target_date <= ed <= window_end:
+                        flagged.add(canon)
+                        break
+            except Exception as exc:  # noqa: BLE001 - best-effort calendar lookup
+                logger.debug("Earnings calendar lookup failed for %s: %s", canon, exc)
+
+    return flagged
 
 
 def _resolve_rss_url(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from src.quant.ledger import HonestOutcomeLedger
 
@@ -22,15 +22,18 @@ class ShadowReadinessReport:
     avg_net_r: float | None
     max_drawdown_nok: float
     blocking_reasons: list[str]
+    warnings: list[str] = field(default_factory=list)
 
 
 def evaluate_shadow_readiness(
     ledger: HonestOutcomeLedger,
     *,
     min_trading_days: int = 20,
+    min_closed_trades: int = 0,
+    require_positive_expectancy: bool = False,
     execution_modes: Sequence[str] = ("shadow",),
 ) -> ShadowReadinessReport:
-    """Evaluate whether the ledger satisfies the minimum shadow trading days before live cutover."""
+    """Evaluate whether the ledger satisfies shadow-mode readiness before live cutover."""
     modes = tuple(m.strip().lower() for m in execution_modes if m.strip())
     if not modes:
         modes = ("shadow",)
@@ -52,10 +55,25 @@ def evaluate_shadow_readiness(
     summary = ledger.summarize(execution_mode=modes[0] if len(modes) == 1 else None)
 
     blocking: list[str] = []
+    warnings: list[str] = []
     if distinct_days < min_trading_days:
         blocking.append(
             f"insufficient_shadow_days:{distinct_days}/{min_trading_days}"
         )
+    if min_closed_trades > 0 and summary.closed_trades < min_closed_trades:
+        blocking.append(
+            f"insufficient_closed_trades:{summary.closed_trades}/{min_closed_trades}"
+        )
+    if summary.closed_trades == 0:
+        warnings.append("no_closed_shadow_trades_yet")
+    elif summary.total_net_pnl_nok <= 0:
+        warnings.append(f"non_positive_net_pnl:{summary.total_net_pnl_nok:.2f}_nok")
+        if require_positive_expectancy:
+            blocking.append("non_positive_net_pnl_after_costs")
+    if summary.avg_net_r is not None and summary.avg_net_r <= 0:
+        warnings.append(f"non_positive_avg_net_r:{summary.avg_net_r:.4f}R")
+        if require_positive_expectancy:
+            blocking.append("non_positive_avg_net_r")
 
     return ShadowReadinessReport(
         distinct_trading_days=distinct_days,
@@ -70,5 +88,6 @@ def evaluate_shadow_readiness(
         avg_net_r=summary.avg_net_r,
         max_drawdown_nok=summary.max_drawdown_nok,
         blocking_reasons=blocking,
+        warnings=warnings,
     )
 

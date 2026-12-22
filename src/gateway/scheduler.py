@@ -110,11 +110,8 @@ class HeartbeatManager:
     def _serialize_job(self, job_id: str) -> dict[str, Any]:
         meta = self._jobs[job_id]
         sched_job = self._scheduler.get_job(job_id)
-        next_run = (
-            sched_job.next_run_time.isoformat()
-            if sched_job is not None and sched_job.next_run_time is not None
-            else None
-        )
+        raw_next = getattr(sched_job, "next_run_time", None) if sched_job is not None else None
+        next_run = raw_next.isoformat() if raw_next is not None else None
         return {
             "job_id": meta.job_id,
             "schedule_label": meta.schedule_label,

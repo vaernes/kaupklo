@@ -60,6 +60,7 @@ def score_buy_candidate(
     df: pd.DataFrame,
     min_daily_turnover_nok: float = 10_000_000.0,
     earnings_blackout: bool = False,
+    min_composite_score: float = 0.0,
 ) -> TrendSignal:
     ind = add_core_indicators(df)
     if len(ind) < 200:
@@ -86,6 +87,19 @@ def score_buy_candidate(
     ma_spread = (sma50 / sma200) - 1.0
     atr_pct = atr14 / close
     composite = round((mom_6m * 2.0) + (ma_spread * 3.0) - (atr_pct * 4.0), 4)
+
+    if composite <= min_composite_score:
+        return TrendSignal(
+            ticker=ticker,
+            close=close,
+            sma50=sma50,
+            sma200=sma200,
+            atr14=atr14,
+            avg_turnover_20d=avg_turnover,
+            composite_score=composite,
+            eligible=False,
+            rejection_reason="non_positive_momentum",
+        )
 
     return TrendSignal(
         ticker=ticker,
@@ -303,6 +317,7 @@ def run_quant_pipeline(
         excluded.append(ExcludedTickerRecord(ticker=ticker, reason=reason, provenance_sha256=prov_hash))
 
     # Step A: Mandatory exits (always bypass LLM veto).
+    held_tickers_active: set[str] = set()
     for holding in holdings:
         ticker = canonical_ticker(holding.ticker)
         df = normalized_frames.get(ticker)
@@ -312,6 +327,7 @@ def run_quant_pipeline(
             df, holding.entry_date, atr_mult=atr_mult
         )
         if not should_exit:
+            held_tickers_active.add(ticker)
             continue
 
         exited_tickers.add(ticker)
@@ -371,6 +387,9 @@ def run_quant_pipeline(
     for ticker in sorted(normalized_frames.keys()):
         if ticker in exited_tickers:
             _record_excluded(ticker, "mandatory_exit_triggered")
+            continue
+        if ticker in held_tickers_active:
+            _record_excluded(ticker, "already_held")
             continue
 
         df = normalized_frames[ticker]

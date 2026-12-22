@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import yaml
 from fastmcp.client.transports import StreamableHttpTransport
@@ -26,7 +27,9 @@ from src.proxy.policy_eval import PolicyEvaluator
 
 DEFAULT_POLICY_PATH = Path("/config/policy.yaml")
 DEFAULT_AUDIT_PATH = Path("/data/audit.jsonl")
+OSLO_TZ = ZoneInfo("Europe/Oslo")
 QuoteFetcher = Callable[[str], Awaitable[Decimal | None]]
+PositionFetcher = Callable[[str], Awaitable[Decimal | None]]
 
 
 def _to_positive_decimal(value: Any) -> Decimal | None:
@@ -83,6 +86,72 @@ def extract_quote_price(result: Any) -> Decimal | None:
     return None
 
 
+def _extract_positions_list(result: Any) -> list[dict[str, Any]] | None:
+    if result is None:
+        return None
+    for attr in ("data", "structured_content"):
+        candidate = getattr(result, attr, None)
+        if isinstance(candidate, list):
+            return [x for x in candidate if isinstance(x, dict)]
+        if isinstance(candidate, dict) and isinstance(candidate.get("positions"), list):
+            return [x for x in candidate["positions"] if isinstance(x, dict)]
+    for item in getattr(result, "content", None) or []:
+        text = getattr(item, "text", None)
+        if not text:
+            continue
+        try:
+            decoded = json.loads(text)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(decoded, list):
+            return [x for x in decoded if isinstance(x, dict)]
+        if isinstance(decoded, dict) and isinstance(decoded.get("positions"), list):
+            return [x for x in decoded["positions"] if isinstance(x, dict)]
+    return None
+
+
+def extract_held_quantity(result: Any, ticker: str) -> Decimal | None:
+    """Extract held share quantity (>= 0) for ticker from a get_positions CallToolResult."""
+    items = _extract_positions_list(result)
+    if items is None:
+        return None
+    wanted = ticker.strip().upper().removesuffix(".OL")
+    for row in items:
+        raw_sym = row.get("ticker") or row.get("symbol") or row.get("instrument_id")
+        if raw_sym is None:
+            continue
+        sym = str(raw_sym).strip().upper().removesuffix(".OL")
+        if sym != wanted:
+            continue
+        raw_qty = row.get("quantity") if row.get("quantity") is not None else row.get("qty", row.get("volume"))
+        if raw_qty is None or isinstance(raw_qty, bool):
+            return None
+        try:
+            dec = Decimal(str(raw_qty))
+        except (InvalidOperation, ValueError, TypeError):
+            return None
+        return dec if dec.is_finite() else None
+    return Decimal(0)
+
+
+def _make_proxy_positions_fetcher(
+    backend: ProxyClient,
+    *,
+    positions_tool: str = "get_positions",
+) -> PositionFetcher:
+    async def _fetch_held_qty(ticker: str) -> Decimal | None:
+        try:
+            async with backend.new() as client:
+                result = await client.call_tool(positions_tool, {})
+            if getattr(result, "is_error", False):
+                return None
+            return extract_held_quantity(result, ticker)
+        except Exception:  # noqa: BLE001 - fail closed if position lookup fails
+            return None
+
+    return _fetch_held_qty
+
+
 def _make_proxy_quote_fetcher(
     backend: ProxyClient,
     *,
@@ -107,22 +176,72 @@ class TradingPolicyMiddleware(Middleware):
         self,
         policy: dict,
         *,
+        policy_path: Path | None = None,
         audit_path: Path | None = None,
         backend: ProxyClient | None = None,
         quote_fetcher: QuoteFetcher | None = None,
+        position_fetcher: PositionFetcher | None = None,
     ) -> None:
         self.evaluator = PolicyEvaluator(policy)
+        self._policy_path = policy_path
+        self._policy_mtime_ns: int = (
+            policy_path.stat().st_mtime_ns
+            if policy_path is not None and policy_path.exists()
+            else -1
+        )
+        self._reload_error: str | None = None
+        self._backend = backend
+        self._custom_quote_fetcher = quote_fetcher
+        self._custom_position_fetcher = position_fetcher
         self.audit_path = audit_path or Path(os.environ.get("AUDIT_PATH", str(DEFAULT_AUDIT_PATH)))
         self._lock = asyncio.Lock()
-        self._quote_fetcher: QuoteFetcher | None = quote_fetcher or (
+        self._quote_fetcher: QuoteFetcher | None = None
+        self._position_fetcher: PositionFetcher | None = None
+        self._rebuild_fetchers()
+
+    def _rebuild_fetchers(self) -> None:
+        self._quote_fetcher = self._custom_quote_fetcher or (
             _make_proxy_quote_fetcher(
-                backend,
+                self._backend,
                 quote_tool=self.evaluator.quote_tool,
                 quote_ticker_arg=self.evaluator.quote_ticker_arg,
             )
-            if backend is not None
+            if self._backend is not None
             else None
         )
+        self._position_fetcher = self._custom_position_fetcher or (
+            _make_proxy_positions_fetcher(
+                self._backend,
+                positions_tool=self.evaluator.positions_tool,
+            )
+            if self._backend is not None and self.evaluator.positions_tool in self.evaluator.read_tools
+            else None
+        )
+
+    def _ensure_fresh_policy(self) -> None:
+        """Reload policy.yaml on mtime change; fail closed if file vanishes or becomes invalid."""
+        if self._policy_path is None:
+            return
+        if not self._policy_path.exists():
+            self._reload_error = "policy_file_missing"
+            return
+        try:
+            stat = self._policy_path.stat()
+        except OSError as exc:
+            self._reload_error = f"policy_stat_error:{type(exc).__name__}"
+            return
+        if stat.st_mtime_ns == self._policy_mtime_ns and self._reload_error is None:
+            return
+        try:
+            loaded = yaml.safe_load(self._policy_path.read_text(encoding="utf-8"))
+            if not isinstance(loaded, dict):
+                raise TypeError("policy.yaml root must be a mapping")
+            self.evaluator = PolicyEvaluator(loaded)
+            self._policy_mtime_ns = stat.st_mtime_ns
+            self._reload_error = None
+            self._rebuild_fetchers()
+        except Exception as exc:  # noqa: BLE001 - fail closed on invalid runtime policy update
+            self._reload_error = f"policy_reload_failed:{type(exc).__name__}"
 
     def _audit(
         self,
@@ -153,7 +272,7 @@ class TradingPolicyMiddleware(Middleware):
     def _scan_audit(self) -> tuple[int, set[str]]:
         if not self.audit_path.exists():
             return 0, set()
-        today = datetime.now(UTC).date().isoformat()
+        today_oslo = datetime.now(OSLO_TZ).date()
         orders_today = 0
         seen_keys: set[str] = set()
         with self.audit_path.open("r", encoding="utf-8") as fh:
@@ -161,24 +280,46 @@ class TradingPolicyMiddleware(Middleware):
                 if not line.strip():
                     continue
                 row = json.loads(line)
-                if row.get("decision") not in {"FORWARD_ORDER", "FORWARD_DIRECT_ORDER"}:
+                decision = row.get("decision")
+                if decision not in {"FORWARD_ORDER", "FORWARD_DIRECT_ORDER"}:
                     continue
-                if str(row.get("ts", "")).startswith(today):
+                row_args = row.get("args") or {}
+                is_same_day = False
+                raw_ts = str(row.get("ts", ""))
+                if raw_ts:
+                    try:
+                        is_same_day = datetime.fromisoformat(raw_ts).astimezone(OSLO_TZ).date() == today_oslo
+                    except ValueError:
+                        is_same_day = raw_ts.startswith(today_oslo.isoformat())
+                # Verified position-closing SELL exits in guarded_approval do not consume BUY quota.
+                if is_same_day and not (
+                    decision == "FORWARD_ORDER"
+                    and self.evaluator.extract_side(row_args) == "SELL"
+                    and row.get("reason") == "passed_guarded_sell_exit"
+                ):
                     orders_today += 1
                 key = row.get("idempotency_key")
                 if key is None:
-                    key = self.evaluator.extract_idempotency_key(row.get("args") or {})
+                    key = self.evaluator.extract_idempotency_key(row_args)
                 if key is not None and str(key).strip():
                     seen_keys.add(str(key).strip())
         return orders_today, seen_keys
 
     async def on_list_tools(self, context: MiddlewareContext, call_next):
+        self._ensure_fresh_policy()
+        if self._reload_error is not None:
+            return []
         tools = await call_next(context)
         return [t for t in tools if t.name in self.evaluator.allowed_tools]
 
     async def on_call_tool(self, context: MiddlewareContext, call_next):
+        self._ensure_fresh_policy()
         name = context.message.name
         args = dict(context.message.arguments or {})
+
+        if self._reload_error is not None:
+            self._audit("DENY", name, args, self._reload_error)
+            raise ToolError(f"Blocked by policy [reload_error]: {self._reload_error}")
 
         if name not in self.evaluator.allowed_tools:
             decision = self.evaluator.evaluate(name, args)
@@ -191,13 +332,30 @@ class TradingPolicyMiddleware(Middleware):
             return await call_next(context)
 
         async with self._lock:
+            self._ensure_fresh_policy()
+            if self._reload_error is not None:
+                self._audit("DENY", name, args, self._reload_error)
+                raise ToolError(f"Blocked by policy [reload_error]: {self._reload_error}")
+
             orders_today, seen_keys = self._scan_audit()
+            side = self.evaluator.extract_side(args)
+            ticker = self.evaluator.extract_ticker(args) or ""
+            held_qty: Decimal | None = None
+            if (
+                self.evaluator.execution_mode == "guarded_approval"
+                and side == "SELL"
+                and ticker
+                and self._position_fetcher is not None
+            ):
+                held_qty = await self._position_fetcher(ticker)
+
             pre = self.evaluator.evaluate(
                 name,
                 args,
                 orders_today=orders_today,
                 seen_idempotency_keys=seen_keys,
                 enforce_price_band=False,
+                held_quantity=held_qty,
             )
             if not pre.allowed:
                 self._audit(pre.code, name, args, pre.reason)
@@ -205,7 +363,6 @@ class TradingPolicyMiddleware(Middleware):
 
             extra: dict[str, Any] | None = None
             if self.evaluator.execution_mode == "guarded_approval":
-                ticker = self.evaluator.extract_ticker(args) or ""
                 ref_price = (
                     await self._quote_fetcher(ticker)
                     if self._quote_fetcher is not None and ticker
@@ -218,8 +375,11 @@ class TradingPolicyMiddleware(Middleware):
                     seen_idempotency_keys=seen_keys,
                     reference_price=ref_price,
                     enforce_price_band=True,
+                    held_quantity=held_qty,
                 )
                 extra = {"reference_price": str(ref_price) if ref_price is not None else None}
+                if held_qty is not None:
+                    extra["held_quantity"] = str(held_qty)
                 if not decision.allowed:
                     self._audit(decision.code, name, args, decision.reason, extra=extra)
                     raise ToolError(
@@ -237,16 +397,20 @@ def create_guarded_proxy(
     backend: ProxyClient,
     *,
     audit_path: Path,
+    policy_path: Path | None = None,
     quote_fetcher: QuoteFetcher | None = None,
+    position_fetcher: PositionFetcher | None = None,
     name: str = "nordnet-guard",
 ):
     proxy = create_proxy(backend, name=name)
     proxy.add_middleware(
         TradingPolicyMiddleware(
             policy,
+            policy_path=policy_path,
             audit_path=audit_path,
             backend=backend,
             quote_fetcher=quote_fetcher,
+            position_fetcher=position_fetcher,
         )
     )
     return proxy
@@ -264,7 +428,7 @@ def build_proxy():
         headers={"Authorization": f"Bearer {upstream_token}"},
     )
     backend = ProxyClient(transport, forward_incoming_headers=False)
-    return create_guarded_proxy(policy, backend, audit_path=audit_path)
+    return create_guarded_proxy(policy, backend, audit_path=audit_path, policy_path=policy_path)
 
 
 def main() -> None:

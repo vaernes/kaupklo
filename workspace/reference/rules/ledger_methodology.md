@@ -9,10 +9,14 @@ Inspired by `naimkatiman/tradeclaw`: every generated row stays in SQLite so stra
 - `EXCLUDED` — Allowlist tickers failing trend, liquidity, or earnings filters.
 - `ABORTED` / `DENIED` — Proposals stopped by spread/gap checks, `policy.yaml`, or `KILL_SWITCH`.
 
-## Modeled Costs (Nordnet Norway, Dec 2026)
-- **Mini (`fee_class: "mini"`):** `0.15%` per side, minimum **29 NOK** (break-even at 19,333 NOK). On a 5,000 NOK round-trip, fees alone are 58 NOK (**1.16% drag**) before slippage.
-- **Normal (`fee_class: "normal"`):** `0.049%` per side, minimum **79 NOK**.
-- **Slippage:** Default `5.0 bps` per side (configurable in `config/policy.yaml`).
+## Modeled Costs (Nordnet Norway)
+- **Mini (`fee_class: "mini"`):** `0.15%` per side, minimum **29 NOK** (break-even at 19,333 NOK; cheapest standard tier up to ~52,667 NOK).
+- **Normal (`fee_class: "normal"`):** `0.049%` per side, minimum **79 NOK** (0–15 trades/mo; break-even at 161,224 NOK).
+- **Bonus (`fee_class: "bonus"`):** `0.040%` per side, minimum **69 NOK** (16–30 trades/mo; cheaper than Mini above ~46,000 NOK).
+- **VIP (`fee_class: "vip"`):** `0.035%` per side, minimum **39 NOK** (31+ trades/mo; cheaper than Mini above ~26,000 NOK).
+- **Student (`fee_class: "student"`):** `0.15%` per side, minimum **1 NOK** (under-25 students).
+- **Zero (`fee_class: "zero"`):** `0.0%` commission, **0 NOK** minimum (slippage-only baseline).
+- **Slippage:** Default `5.0 bps` per side (configurable in `config/policy.yaml` and GUI).
 
 ## Metrics
 - **Net R-multiple:** `(Gross PnL - Round-Trip Costs) / (|Entry - Planned Stop| * Quantity)`

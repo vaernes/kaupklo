@@ -16,6 +16,8 @@ from src.gateway.schemas import LeadItem
 
 AgentRole = Literal["scout", "trader", "direct"]
 ReviewedStatus = Literal["APPROVED", "VETOED", "REJECTED", "ARCHIVED"]
+LeadApprovalMode = Literal["manual_promote", "auto_unless_dismissed"]
+VALID_LEAD_APPROVAL_MODES: set[str] = {"manual_promote", "auto_unless_dismissed"}
 
 EVENT_LOG_HEADING = "## Chronological Event & Decision Log"
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -195,6 +197,31 @@ def list_inbox_leads(workspace_dir: Path) -> list[LeadItem]:
     return leads
 
 
+def list_approved_leads(workspace_dir: Path) -> list[LeadItem]:
+    """Return leads explicitly promoted by the user and queued for 09:05 execution."""
+    approved_dir = resolve_workspace_path(workspace_dir, "leads", "approved")
+    if not approved_dir.exists():
+        return []
+    leads: list[LeadItem] = []
+    for path in sorted(approved_dir.glob("*.json")):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        leads.append(LeadItem.model_validate(payload))
+    return leads
+
+
+def promote_inbox_lead(workspace_dir: Path, lead: LeadItem) -> Path:
+    """Move an inbox lead to leads/approved/ so Trade Manager executes it at 09:05."""
+    safe_id = sanitize_identifier(lead.lead_id, label="lead_id")
+    dest = resolve_workspace_path(workspace_dir, "leads", "approved", f"{safe_id}.json")
+    updated = lead.model_copy(update={"status": "APPROVED"})
+    atomic_write_json(dest, updated.model_dump(mode="json"))
+
+    inbox_path = resolve_workspace_path(workspace_dir, "leads", "inbox", f"{safe_id}.json")
+    if inbox_path.exists():
+        inbox_path.unlink()
+    return dest
+
+
 def move_lead_to_reviewed(
     workspace_dir: Path,
     lead: LeadItem,
@@ -206,7 +233,8 @@ def move_lead_to_reviewed(
     updated = lead.model_copy(update={"status": new_status})
     atomic_write_json(dest, updated.model_dump(mode="json"))
 
-    inbox_path = resolve_workspace_path(workspace_dir, "leads", "inbox", f"{safe_id}.json")
-    if inbox_path.exists():
-        inbox_path.unlink()
+    for queue_bucket in ("inbox", "approved"):
+        queued_path = resolve_workspace_path(workspace_dir, "leads", queue_bucket, f"{safe_id}.json")
+        if queued_path.exists():
+            queued_path.unlink()
     return dest

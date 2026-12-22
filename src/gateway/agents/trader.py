@@ -7,6 +7,7 @@ Client pointing at nordnet-guard. Mandatory quant exits bypass all LLMs.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,7 @@ from pydantic_ai.settings import ModelSettings
 from src.gateway.icm import (
     append_dossier_entry,
     atomic_write_json,
+    list_approved_leads,
     list_inbox_leads,
     load_agent_context,
     move_lead_to_reviewed,
@@ -36,6 +38,8 @@ from src.quant.trend_engine import (
     make_idempotency_key,
     score_buy_candidate,
 )
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_DIRECT_SYSTEM_PROMPT = (
     "You are Kaupklo's Direct Trader agent running in opt-in direct_llm execution mode.\n"
@@ -183,11 +187,31 @@ async def run_trade_manager_cycle(
     reviewed_leads: list[Path] = []
 
     # 1. Mandatory exits always bypass LLM veto.
+    open_buys_by_ticker: dict[str, dict[str, Any]] = {}
+    if hasattr(ledger, "list_open_positions"):
+        for open_row in ledger.list_open_positions(execution_mode=execution_mode):
+            t_open = sanitize_ticker(str(open_row["ticker"]))
+            open_buys_by_ticker.setdefault(t_open, open_row)
+
     for exit_sig in mandatory_exits:
         if not exit_sig.should_exit:
             continue
         ticker = sanitize_ticker(exit_sig.ticker)
         limit_price = round(exit_sig.latest_close, 2)
+        try:
+            exit_quote_res = await mcp_client.call_tool("get_quote", {"ticker": ticker})
+            exit_quote_data = _extract_dict_payload(exit_quote_res)
+            raw_live = (
+                exit_quote_data.get("price")
+                or exit_quote_data.get("last")
+                or exit_quote_data.get("last_price")
+            )
+            if raw_live is None and exit_quote_data.get("bid") and exit_quote_data.get("ask"):
+                raw_live = (float(exit_quote_data["bid"]) + float(exit_quote_data["ask"])) / 2.0
+            if raw_live is not None and float(raw_live) > 0:
+                limit_price = round(float(raw_live), 2)
+        except Exception as exc:  # noqa: BLE001 - fall back to snapshot close if quote check fails
+            logger.debug("Falling back to snapshot close for %s SELL exit: %s", ticker, exc)
         chart_path = (
             _maybe_render_chart(
                 workspace_dir=workspace_dir,
@@ -215,20 +239,32 @@ async def run_trade_manager_cycle(
                 },
             )
             intent_status = "SUBMITTED"
-            ledger.record_event(
-                entry_id=f"{run_id}:{ticker}:SELL_ORDER",
-                run_id=run_id,
-                execution_mode=execution_mode,
-                strategy_id=strategy_id,
-                ticker=ticker,
-                side="SELL",
-                status="OPEN",
-                reason=reason,
-                quantity=exit_sig.quantity,
-                entry_price=limit_price,
-                planned_stop=exit_sig.active_trailing_stop,
-                provenance_payload={"run_id": run_id, "ticker": ticker, "side": "SELL", "reason": reason},
-            )
+            matched_open = open_buys_by_ticker.pop(ticker, None)
+            if matched_open is not None:
+                ledger.close_position(
+                    entry_id=str(matched_open["entry_id"]),
+                    exit_price=limit_price,
+                )
+            else:
+                ledger.record_event(
+                    entry_id=f"{run_id}:{ticker}:SELL_ORDER",
+                    run_id=run_id,
+                    execution_mode=execution_mode,
+                    strategy_id=strategy_id,
+                    ticker=ticker,
+                    side="SELL",
+                    status="OPEN",
+                    reason=reason,
+                    quantity=exit_sig.quantity,
+                    entry_price=limit_price,
+                    planned_stop=exit_sig.active_trailing_stop,
+                    provenance_payload={
+                        "run_id": run_id,
+                        "ticker": ticker,
+                        "side": "SELL",
+                        "reason": reason,
+                    },
+                )
             append_dossier_entry(
                 workspace_dir,
                 ticker,
@@ -289,8 +325,21 @@ async def run_trade_manager_cycle(
             )
         )
 
-    # 2. Evaluate untrusted inbox leads with full deterministic re-verification.
-    for lead in list_inbox_leads(workspace_dir):
+    # 2. Evaluate queued leads with full deterministic re-verification.
+    # lead_approval_mode == "manual_promote": only user-promoted leads in leads/approved/ execute.
+    # lead_approval_mode == "auto_unless_dismissed": both leads/approved/ and leads/inbox/ execute.
+    lead_approval_mode = str(
+        policy.get("lead_approval_mode", "auto_unless_dismissed")
+    ).strip().lower()
+    queued_leads = list(list_approved_leads(workspace_dir))
+    if lead_approval_mode != "manual_promote":
+        seen_lead_ids = {item.lead_id for item in queued_leads}
+        for inbox_item in list_inbox_leads(workspace_dir):
+            if inbox_item.lead_id not in seen_lead_ids:
+                queued_leads.append(inbox_item)
+                seen_lead_ids.add(inbox_item.lead_id)
+
+    for lead in queued_leads:
         try:
             ticker = sanitize_ticker(lead.ticker)
         except ValueError:
