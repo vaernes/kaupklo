@@ -26,7 +26,15 @@ Kaupklo is a self-hosted, model-agnostic stock analysis and trading workbench bu
 1. Push this unzipped folder to a private GitHub repository and link it in **Google AI Studio (Build)**, **or**
 2. Paste `AI_STUDIO_HANDOFF.md` directly into System Instructions / your opening prompt.
 
-### Local Setup (Shadow / Paper-Trading First)
+### Desktop App (No Docker / No Python)
+Prebuilt standalone bundles (built via `packaging/build_desktop.py` and `.github/workflows/build-desktop.yml`) run `paper-mcp`, `kaupklo-guard`, and `kaupklo-gateway` as isolated local sidecar processes on `127.0.0.1`, store secrets in your OS Keyring, and launch a 3-step **Setup Wizard** at `/ui/setup` starting safely in `shadow` mode.
+
+To run the desktop launcher directly from source:
+```bash
+kaupklo
+```
+
+### Local Docker Setup (24/7 Headless Server / Shadow First)
 ```bash
 cp .env.example .env
 # Edit .env with your OpenAI-compatible API key (e.g. MISTRAL_API_KEY)

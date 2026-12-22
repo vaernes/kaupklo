@@ -254,7 +254,7 @@ def build_proxy():
     return create_guarded_proxy(policy, backend, audit_path=audit_path)
 
 
-if __name__ == "__main__":
+def main() -> None:
     proxy = build_proxy()
     transport_mode = os.environ.get("PROXY_TRANSPORT", "stdio")
     if transport_mode == "http":
@@ -263,3 +263,7 @@ if __name__ == "__main__":
         proxy.run(transport="http", host=host, port=port)
     else:
         proxy.run()
+
+
+if __name__ == "__main__":
+    main()

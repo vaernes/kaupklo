@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import asdict
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+import yaml
 from fastapi import FastAPI
 from nicegui import ui
 
@@ -21,7 +24,7 @@ if TYPE_CHECKING:
     from src.gateway.app import GatewayState
 
 _ACTIVE_STATE: GatewayState | None = None
-_PAGE_REGISTERED = False
+_PAGES_REGISTERED = False
 
 
 def mode_badge_spec(execution_mode: str, direct_confirmed: bool) -> dict[str, str]:
@@ -96,7 +99,9 @@ def _build_control_ui_page() -> None:
             ks_btn.props(f"color={'red' if active else 'grey'}")
             ui.notify("KILL_SWITCH enabled" if active else "KILL_SWITCH cleared")
 
-        ks_btn = ui.button(ks_label, color=ks_color, on_click=_toggle_ks)
+        with ui.row().classes("items-center gap-2"):
+            ui.button("Setup Wizard", on_click=lambda: ui.navigate.to("/setup")).props("flat color=white")
+            ks_btn = ui.button(ks_label, color=ks_color, on_click=_toggle_ks)
 
     if badge["warning"]:
         with ui.row().classes("w-full bg-red-900 text-red-100 px-4 py-2 items-center"):
@@ -355,13 +360,139 @@ def _build_control_ui_page() -> None:
             ui.button("Reload providers.yaml", on_click=_reload_providers)
 
 
+def _build_setup_wizard_page() -> None:
+    """First-run 3-step Setup Wizard (zero Docker / zero Python knowledge required)."""
+    state = _ACTIVE_STATE
+    if state is None:
+        ui.label("Kaupklo Gateway state not initialized.")
+        return
+
+    providers = state.router.list_providers()
+    default_prov = providers[0] if providers else "mistral_cloud"
+    default_model = "mistral-5-flash-preview"
+
+    with ui.header().classes("items-center justify-between bg-slate-900 px-4 py-2"):
+        ui.label("Kaupklo — First-Run Setup Wizard").classes("text-lg font-bold text-white")
+        ui.button("Back to Dashboard", on_click=lambda: ui.navigate.to("/")).props("flat color=white")
+
+    with ui.column().classes("max-w-2xl mx-auto p-6 gap-4"):
+        ui.label(
+            "Configure Kaupklo without editing config files. API keys and broker tokens are "
+            "stored in your OS Keyring and kept out of workspace/ and LLM prompts."
+        ).classes("text-slate-300")
+
+        with ui.card().classes("w-full gap-2"):
+            ui.label("Step 1 — OpenAI-Compatible AI Provider").classes("text-base font-bold")
+            prov_sel = ui.select(providers, value=default_prov, label="Provider").classes("w-full")
+            model_in = ui.input(label="Model Name", value=default_model).classes("w-full")
+            api_key_in = ui.input(
+                label="API Key (stored in OS Keyring, optional for Ollama)",
+                password=True,
+                password_toggle_button=True,
+            ).classes("w-full")
+
+        with ui.card().classes("w-full gap-2"):
+            ui.label("Step 2 — Safe Execution Mode & Order Limits").classes("text-base font-bold")
+            mode_sel = ui.select(
+                ["shadow", "guarded_approval"],
+                value="shadow",
+                label="Starting Execution Mode (Shadow recommended first)",
+            ).classes("w-full")
+            with ui.row().classes("w-full gap-4"):
+                max_nok = ui.number(label="Max Order (NOK)", value=5000, min=1).classes("w-1/2")
+                max_daily = ui.number(label="Max Orders / Day", value=3, min=1).classes("w-1/2")
+            tickers_in = ui.input(
+                label="Allowed Oslo Børs Tickers (comma-separated)",
+                value="EQNR, DNB, KOG, MOWI, ORK, TEL",
+            ).classes("w-full")
+
+        with ui.card().classes("w-full gap-2"):
+            ui.label("Step 3 — Broker Connection").classes("text-base font-bold")
+            broker_sel = ui.select(
+                ["paper", "nordnet_mcp"],
+                value="paper",
+                label="Broker (Paper Sandbox recommended until 20 shadow days pass)",
+            ).classes("w-full")
+            nordnet_url = ui.input(
+                label="Nordnet MCP URL (only if using nordnet_mcp)",
+                placeholder="https://...",
+            ).classes("w-full")
+            nordnet_token = ui.input(
+                label="Nordnet MCP Token (stored in OS Keyring ONLY)",
+                password=True,
+                password_toggle_button=True,
+            ).classes("w-full")
+
+        def _save_and_launch() -> None:
+            raw_prov = yaml.safe_load(state.providers_path.read_text(encoding="utf-8")) or {}
+            providers_map = raw_prov.get("providers") or {}
+            chosen_prov = str(prov_sel.value)
+            if chosen_prov not in providers_map:
+                ui.notify("Select a valid provider", color="negative")
+                return
+
+            if api_key_in.value and api_key_in.value.strip():
+                env_name = str(providers_map[chosen_prov].get("api_key_env", ""))
+                if env_name:
+                    if state.secret_store is not None:
+                        state.secret_store.set_secret(env_name, api_key_in.value.strip())
+                    os.environ[env_name] = api_key_in.value.strip()
+
+            if nordnet_token.value and nordnet_token.value.strip() and state.secret_store is not None:
+                state.secret_store.set_secret("NORDNET_MCP_TOKEN", nordnet_token.value.strip())
+
+            agent_models = dict(raw_prov.get("agent_models") or {})
+            for role in ("market_scout", "trade_manager"):
+                cfg = dict(agent_models.get(role) or {})
+                cfg["provider"] = chosen_prov
+                cfg["model"] = (model_in.value or default_model).strip()
+                agent_models[role] = cfg
+            raw_prov["agent_models"] = agent_models
+            atomic_write_text(state.providers_path, yaml.safe_dump(raw_prov, sort_keys=False))
+            state.router.reload()
+
+            clean_tickers = [
+                sanitize_ticker(t) for t in (tickers_in.value or "").split(",") if t.strip()
+            ]
+            raw_pol = state.load_policy()
+            raw_pol["execution_mode"] = str(mode_sel.value)
+            raw_pol["max_order_nok"] = int(max_nok.value or 5000)
+            raw_pol["max_orders_per_day"] = int(max_daily.value or 3)
+            raw_pol["allowed_tickers"] = clean_tickers
+            direct_cfg = dict(raw_pol.get("direct_llm") or {})
+            direct_cfg["confirm_opt_in"] = False
+            raw_pol["direct_llm"] = direct_cfg
+            atomic_write_text(state.policy_path, yaml.safe_dump(raw_pol, sort_keys=False))
+
+            marker = state.effective_setup_marker()
+            atomic_write_text(
+                marker,
+                json.dumps(
+                    {
+                        "completed_at": datetime.now(UTC).isoformat(),
+                        "broker_mode": str(broker_sel.value),
+                        "nordnet_mcp_url": (nordnet_url.value or "").strip() or None,
+                    },
+                    indent=2,
+                )
+                + "\n",
+            )
+            ui.notify("Setup saved! Opening Kaupklo Control UI.", color="positive")
+            ui.navigate.to("/")
+
+        ui.button("Save & Launch Kaupklo", color="positive", on_click=_save_and_launch).classes(
+            "w-full py-3"
+        )
+
+
 def mount_control_ui(app: FastAPI, state: GatewayState, *, mount_path: str = "/ui") -> None:
-    """Mount the NiceGUI Control UI onto the FastAPI gateway app."""
-    global _ACTIVE_STATE, _PAGE_REGISTERED
+    """Mount the NiceGUI Control UI and Setup Wizard onto the FastAPI gateway app."""
+    global _ACTIVE_STATE, _PAGES_REGISTERED
     _ACTIVE_STATE = state
-    if not _PAGE_REGISTERED:
+    if not _PAGES_REGISTERED:
         ui.page("/")(_build_control_ui_page)
-        _PAGE_REGISTERED = True
+        ui.page("/setup")(_build_setup_wizard_page)
+        _PAGES_REGISTERED = True
     ui.run_with(
         app,
         title="Kaupklo Control UI",

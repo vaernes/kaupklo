@@ -10,15 +10,17 @@ import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
+from src.desktop.secrets import SecretStore
 from src.gateway.icm import (
     AgentRole,
     atomic_write_text,
@@ -67,6 +69,21 @@ class ChatMessage(BaseModel):
     ticker: str | None = None
 
 
+class SetupWizardRequest(BaseModel):
+    provider: str
+    model: str
+    api_key: str | None = None
+    execution_mode: Literal["shadow", "guarded_approval"] = "shadow"
+    max_order_nok: int = Field(default=5000, gt=0)
+    max_orders_per_day: int = Field(default=3, gt=0)
+    allowed_tickers: list[str] = Field(
+        default_factory=lambda: ["EQNR", "DNB", "KOG", "MOWI", "ORK", "TEL"]
+    )
+    broker_mode: Literal["paper", "nordnet_mcp"] = "paper"
+    nordnet_mcp_url: str | None = None
+    nordnet_mcp_token: str | None = None
+
+
 @dataclass
 class GatewayState:
     providers_path: Path
@@ -81,8 +98,15 @@ class GatewayState:
     ledger: HonestOutcomeLedger
     notifier: Notifier
     heartbeats: HeartbeatManager
+    setup_marker_path: Path | None = None
+    secret_store: SecretStore | None = None
     ui_mounted: bool = False
     chat_handler: ChatStreamHandler | None = None
+
+    def effective_setup_marker(self) -> Path:
+        if self.setup_marker_path is not None:
+            return self.setup_marker_path
+        return self.policy_path.parent / "setup_complete.json"
 
     def load_policy(self) -> dict[str, Any]:
         if not self.policy_path.exists():
@@ -116,6 +140,8 @@ def _build_default_state(
     audit_path: Path | None = None,
     proxy_mcp_url: str | None = None,
     notifier_backend: str | None = None,
+    setup_marker_path: Path | None = None,
+    secret_store: SecretStore | None = None,
     heartbeats: HeartbeatManager | None = None,
     chat_handler: ChatStreamHandler | None = None,
 ) -> GatewayState:
@@ -129,6 +155,9 @@ def _build_default_state(
     aud = audit_path or Path(os.environ.get("AUDIT_READONLY_PATH", "data/proxy/audit.jsonl"))
     proxy_url = proxy_mcp_url or os.environ.get("PROXY_MCP_URL", "http://127.0.0.1:8001/mcp")
     notifier_name = notifier_backend or os.environ.get("NOTIFIER_BACKEND", "noop")
+    setup_marker = setup_marker_path or Path(
+        os.environ.get("KAUPKLO_SETUP_MARKER", str(pol.parent / "setup_complete.json"))
+    )
 
     fee_class, slippage = _load_cost_model(pol)
     return GatewayState(
@@ -144,6 +173,8 @@ def _build_default_state(
         ledger=HonestOutcomeLedger(db, fee_class=fee_class, slippage_bps_per_side=slippage),
         notifier=build_notifier(notifier_name),
         heartbeats=heartbeats or HeartbeatManager(),
+        setup_marker_path=setup_marker,
+        secret_store=secret_store,
         chat_handler=chat_handler,
     )
 
@@ -349,6 +380,96 @@ def create_app(
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    @application.get("/api/setup/status")
+    def setup_status() -> dict[str, Any]:
+        marker = gw.effective_setup_marker()
+        completed = marker.exists()
+        broker_mode = "paper"
+        if completed:
+            try:
+                meta = json.loads(marker.read_text(encoding="utf-8"))
+                broker_mode = str(meta.get("broker_mode", "paper"))
+            except (ValueError, OSError):
+                broker_mode = "paper"
+        raw_prov = yaml.safe_load(gw.providers_path.read_text(encoding="utf-8")) or {}
+        has_key = any(
+            bool(os.environ.get(str(cfg.get("api_key_env", "")), ""))
+            for cfg in (raw_prov.get("providers") or {}).values()
+            if cfg.get("api_key_env")
+        )
+        mode, _ = gw.execution_mode_info()
+        return {
+            "setup_completed": completed,
+            "execution_mode": mode,
+            "providers": gw.router.list_providers(),
+            "has_any_api_key": has_key,
+            "broker_mode": broker_mode,
+        }
+
+    @application.post("/api/setup/complete")
+    def complete_setup(req: SetupWizardRequest) -> dict[str, Any]:
+        raw_prov = yaml.safe_load(gw.providers_path.read_text(encoding="utf-8")) or {}
+        providers_map = raw_prov.get("providers") or {}
+        if req.provider not in providers_map:
+            raise HTTPException(status_code=400, detail=f"Unknown provider: {req.provider}")
+
+        try:
+            clean_tickers = [sanitize_ticker(t) for t in req.allowed_tickers if t.strip()]
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not clean_tickers:
+            raise HTTPException(status_code=400, detail="At least one allowed ticker is required")
+
+        # Save LLM API key only to SecretStore / gateway process env (never to config files).
+        if req.api_key and req.api_key.strip():
+            api_key_env = str(providers_map[req.provider].get("api_key_env", ""))
+            if api_key_env:
+                if gw.secret_store is not None:
+                    gw.secret_store.set_secret(api_key_env, req.api_key.strip())
+                os.environ[api_key_env] = req.api_key.strip()
+
+        # Save Nordnet token ONLY in SecretStore (never in gateway env or any file!).
+        if req.nordnet_mcp_token and req.nordnet_mcp_token.strip() and gw.secret_store is not None:
+            gw.secret_store.set_secret("NORDNET_MCP_TOKEN", req.nordnet_mcp_token.strip())
+
+        agent_models = dict(raw_prov.get("agent_models") or {})
+        for role in ("market_scout", "trade_manager"):
+            role_cfg = dict(agent_models.get(role) or {})
+            role_cfg["provider"] = req.provider
+            role_cfg["model"] = req.model.strip()
+            agent_models[role] = role_cfg
+        raw_prov["agent_models"] = agent_models
+        atomic_write_text(gw.providers_path, yaml.safe_dump(raw_prov, sort_keys=False))
+        gw.router.reload()
+
+        raw_pol = gw.load_policy()
+        raw_pol["execution_mode"] = req.execution_mode
+        raw_pol["max_order_nok"] = req.max_order_nok
+        raw_pol["max_orders_per_day"] = req.max_orders_per_day
+        raw_pol["allowed_tickers"] = clean_tickers
+        direct_cfg = dict(raw_pol.get("direct_llm") or {})
+        direct_cfg["confirm_opt_in"] = False
+        raw_pol["direct_llm"] = direct_cfg
+        atomic_write_text(gw.policy_path, yaml.safe_dump(raw_pol, sort_keys=False))
+
+        marker = gw.effective_setup_marker()
+        marker_payload = {
+            "completed_at": datetime.now(UTC).isoformat(),
+            "broker_mode": req.broker_mode,
+            "nordnet_mcp_url": req.nordnet_mcp_url.strip()
+            if req.broker_mode == "nordnet_mcp" and req.nordnet_mcp_url
+            else None,
+        }
+        atomic_write_text(marker, json.dumps(marker_payload, indent=2) + "\n")
+
+        return {
+            "setup_completed": True,
+            "execution_mode": req.execution_mode,
+            "broker_mode": req.broker_mode,
+            "provider": req.provider,
+            "model": req.model.strip(),
+        }
+
     @application.get("/api/providers")
     def list_providers() -> dict[str, Any]:
         gw.router.reload()
@@ -471,9 +592,13 @@ def create_app(
 app = create_app(mount_ui=True)
 
 
-if __name__ == "__main__":
+def main() -> None:
     import uvicorn
 
     host = os.environ.get("GATEWAY_HOST", "127.0.0.1")
     port = int(os.environ.get("GATEWAY_PORT", "8000"))
     uvicorn.run(app, host=host, port=port)
+
+
+if __name__ == "__main__":
+    main()

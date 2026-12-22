@@ -27,9 +27,9 @@ Execute one phase at a time. Confirm tests pass (`pytest -q`) before moving forw
 - [x] Build the localhost Web Control UI (NiceGUI or React + Vite + TradingView Lightweight Charts), including the **Honest Outcome Ledger** tab with `execution_mode` filter and explicit `DIRECT LLM` warning badge when active.
 
 ## Phase 4B — Cross-Platform Desktop App & First-Run Setup Wizard (No Docker / No Python Required)
-- [ ] Bundle an embedded Python runtime + native desktop wrapper (e.g., Tauri or PyInstaller + NiceGUI native WebView) producing double-click installers (`.msi`/`.exe`, `.dmg`, `.AppImage`) requiring zero Docker or Python knowledge.
-- [ ] Run `kaupklo-guard` and `kaupklo-gateway` as two isolated local OS sidecar processes communicating over `127.0.0.1`, storing LLM API keys and broker tokens in the OS Keyring (macOS Keychain / Windows Credential Manager / Linux Secret Service) instead of plaintext `.env` files.
-- [ ] Add a first-run GUI Setup Wizard for provider selection, API keys, paper/shadow onboarding, and `policy.yaml` limits while keeping Docker Compose as an optional 24/7 headless server deployment path.
+- [x] Bundle an embedded Python runtime + native desktop wrapper (PyInstaller `packaging/kaupklo.spec` + `packaging/build_desktop.py` + `.github/workflows/build-desktop.yml` matrix for Linux/Windows/macOS) requiring zero Docker or Python knowledge.
+- [x] Run `kaupklo-guard` and `kaupklo-gateway` as two isolated local OS sidecar processes communicating over `127.0.0.1` (`src/desktop/launcher.py`), storing LLM API keys and broker tokens in the OS Keyring (`src/desktop/secrets.py`) instead of plaintext `.env` files.
+- [x] Add a first-run GUI Setup Wizard (`/ui/setup`, `/api/setup/status`, `/api/setup/complete`) for provider selection, API keys, paper/shadow onboarding, and `policy.yaml` limits while keeping Docker Compose as an optional 24/7 headless server deployment path.
 
 ## Phase 5 — Shadow Mode & Nordnet MCP Beta Cutover
 - [ ] Run at least 20 trading days in `shadow` mode (or paper-trading MCP) and inspect the Honest Outcome Ledger after modeled Nordnet Mini/Normal fees and slippage before enabling live orders.
