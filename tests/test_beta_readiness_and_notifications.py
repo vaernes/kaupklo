@@ -379,7 +379,7 @@ def test_ci_workflow_and_readme_badges() -> None:
     for expected in (
         "vaernes/kaupklo/actions/workflows/ci.yml/badge.svg",
         "vaernes/kaupklo/actions/workflows/build-desktop.yml/badge.svg",
-        "0.3.0--beta.1",
+        "0.3.0--beta.2",
         "python-3.12%2B",
         "Linux%20%7C%20Windows%20%7C%20macOS",
         "OpenAI--Compatible",

@@ -260,7 +260,7 @@ def create_app(
             if enable_scheduler:
                 gw.heartbeats.shutdown()
 
-    application = FastAPI(title="Kaupklo Gateway", version="0.3.0-beta.1", lifespan=lifespan)
+    application = FastAPI(title="Kaupklo Gateway", version="0.3.0-beta.2", lifespan=lifespan)
     application.state.gateway = gw
 
     @application.get("/")

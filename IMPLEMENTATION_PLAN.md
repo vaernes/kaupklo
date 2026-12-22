@@ -1,6 +1,6 @@
 # Kaupklo — Implementation Plan & Cutover Checklist
 
-**Current release:** `0.3.0-beta.1` — All engineering phases (1–6 and 4B) are complete and verified offline (`ruff check src tests packaging` + `pytest -q`).
+**Current release:** `0.3.0-beta.2` — All engineering phases (1–6, 4B) and P0/P1/P1-2 safety, fee-model, shadow-lifecycle, and GUI usability fixes are complete and verified offline (`ruff check src tests packaging` + `pytest -q`).
 
 ## Completed Engineering Phases
 
