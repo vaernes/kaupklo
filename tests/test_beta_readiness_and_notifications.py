@@ -387,3 +387,177 @@ def test_ci_workflow_and_readme_badges() -> None:
     ):
         assert expected in readme, f"Missing README badge fragment: {expected}"
 
+
+def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> None:
+    import importlib.util
+    import stat
+    import tarfile
+    import zipfile
+
+    from src.version import (
+        format_asset_prefix,
+        format_build_id,
+        pep440_to_semver,
+        resolve_release_metadata,
+        validate_release_tag,
+    )
+
+    script_path = REPO_ROOT / "packaging" / "build_desktop.py"
+    spec = importlib.util.spec_from_file_location("kaupklo_build_desktop", script_path)
+    assert spec is not None and spec.loader is not None
+    build_desktop_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build_desktop_mod)
+    package_bundle = build_desktop_mod.package_bundle
+    write_sha256_sums = build_desktop_mod.write_sha256_sums
+
+    # Version & git-hash ID rules
+    assert pep440_to_semver("0.3.0b2") == "0.3.0-beta.2"
+    assert pep440_to_semver("1.0.0rc1") == "1.0.0-rc.1"
+    assert pep440_to_semver("1.2.3") == "1.2.3"
+    assert format_build_id("0.3.0-beta.2", "b1f5144") == "0.3.0-beta.2+b1f5144"
+    assert format_asset_prefix("0.3.0-beta.2", "b1f5144") == "kaupklo-0.3.0-beta.2-b1f5144"
+
+    sample_sha = "b1f5144abcdef0123456789abcdef01234567890"
+    ok_tag = validate_release_tag("v0.3.0-beta.2", "0.3.0-beta.2", git_short_sha=sample_sha)
+    assert ok_tag["is_prerelease"] is True
+    ok_hash_tag = validate_release_tag("v0.3.0-beta.2-b1f5144", "0.3.0-beta.2", git_short_sha=sample_sha)
+    assert ok_hash_tag["hash_suffix"] == "b1f5144"
+    assert ok_hash_tag["is_prerelease"] is True
+
+    with pytest.raises(ValueError, match="does not match pyproject.toml"):
+        validate_release_tag("v0.3.0-beta.9", "0.3.0-beta.2", git_short_sha=sample_sha)
+    with pytest.raises(ValueError, match="does not match HEAD commit"):
+        validate_release_tag("v0.3.0-beta.2-deadbee", "0.3.0-beta.2", git_short_sha=sample_sha)
+    with pytest.raises(ValueError, match="Invalid release tag"):
+        validate_release_tag("0.3.0-beta.2", "0.3.0-beta.2", git_short_sha=sample_sha)
+
+    meta_hash = resolve_release_metadata(
+        REPO_ROOT,
+        publish_mode="version_with_hash",
+        git_sha=sample_sha,
+    )
+    assert meta_hash["should_publish"] is True
+    assert meta_hash["release_tag"] == "v0.3.0-beta.2-b1f5144"
+    assert meta_hash["build_id"] == "0.3.0-beta.2+b1f5144"
+    assert meta_hash["asset_prefix"] == "kaupklo-0.3.0-beta.2-b1f5144"
+    assert meta_hash["is_prerelease"] is True
+
+    meta_dry = resolve_release_metadata(REPO_ROOT, publish_mode="dry_run", git_sha=sample_sha)
+    assert meta_dry["should_publish"] is False
+    assert meta_dry["build_id"] == "0.3.0-beta.2+b1f5144"
+
+    # Workflow structure: prepare -> build -> release
+    wf_path = REPO_ROOT / ".github" / "workflows" / "build-desktop.yml"
+    assert wf_path.exists()
+    wf = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+    triggers = wf.get("on", wf.get(True, {}))
+    assert "publish_mode" in triggers["workflow_dispatch"]["inputs"]
+    assert "version_with_hash" in triggers["workflow_dispatch"]["inputs"]["publish_mode"]["options"]
+    assert "prepare" in wf["jobs"]
+    assert "build" in wf["jobs"]
+    assert "release" in wf["jobs"]
+    assert wf["jobs"]["build"]["needs"] == "prepare"
+    assert wf["jobs"]["release"]["needs"] == ["prepare", "build"]
+    assert wf["jobs"]["release"]["permissions"]["contents"] == "write"
+
+    matrix_items = wf["jobs"]["build"]["strategy"]["matrix"]["include"]
+    formats_by_platform = {item["platform"]: item["archive_format"] for item in matrix_items}
+    assert formats_by_platform == {
+        "linux-x64": "tar.gz",
+        "windows-x64": "zip",
+        "macos-arm64": "tar.gz",
+    }
+
+    wf_text = wf_path.read_text(encoding="utf-8")
+    assert "python -m src.version" in wf_text
+    assert "gh release create" in wf_text
+    assert "gh release upload" in wf_text
+    assert "SHA256SUMS.txt" in wf_text
+
+    # README Option 1 download link must point to Releases, not Actions workflow runs
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    option1_section = readme.split("### Option 1", 1)[1].split("### Option 2", 1)[0]
+    assert "https://github.com/vaernes/kaupklo/releases" in option1_section
+    assert "actions/workflows/build-desktop.yml" not in option1_section
+    for asset in (
+        "kaupklo-<ver>-<sha>-linux-x64.tar.gz",
+        "kaupklo-<ver>-<sha>-windows-x64.zip",
+        "kaupklo-<ver>-<sha>-macos-arm64.tar.gz",
+        "SHA256SUMS.txt",
+    ):
+        assert asset in option1_section
+
+    # Exercise packager: stamps BUILD_INFO.json with git hash + builds tar.gz / zip + SHA256SUMS
+    bundle_dir = tmp_path / "dist" / "kaupklo"
+    (bundle_dir / "config").mkdir(parents=True)
+    exe_file = bundle_dir / "kaupklo"
+    exe_file.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+    exe_file.chmod(0o755)
+    (bundle_dir / "config" / "policy.yaml").write_text("execution_mode: shadow\n", encoding="utf-8")
+
+    out_dir = tmp_path / "release"
+    tgz = package_bundle(
+        bundle_dir,
+        out_dir,
+        f"{meta_hash['asset_prefix']}-linux-x64",
+        "tar.gz",
+        git_sha=sample_sha,
+        tag=meta_hash["release_tag"],
+        repo_root=REPO_ROOT,
+    )
+    zp = package_bundle(
+        bundle_dir,
+        out_dir,
+        f"{meta_hash['asset_prefix']}-windows-x64",
+        "zip",
+        git_sha=sample_sha,
+        tag=meta_hash["release_tag"],
+        repo_root=REPO_ROOT,
+    )
+    assert tgz.name == "kaupklo-0.3.0-beta.2-b1f5144-linux-x64.tar.gz"
+    assert zp.name == "kaupklo-0.3.0-beta.2-b1f5144-windows-x64.zip"
+
+    with tarfile.open(tgz, "r:gz") as tar:
+        names = tar.getnames()
+        assert "kaupklo/kaupklo" in names
+        assert "kaupklo/BUILD_INFO.json" in names
+        assert "kaupklo/config/policy.yaml" in names
+        exe_info = tar.getmember("kaupklo/kaupklo")
+        assert bool(exe_info.mode & stat.S_IXUSR)
+        extracted_bi = tar.extractfile("kaupklo/BUILD_INFO.json")
+        assert extracted_bi is not None
+        bi_payload = json.loads(extracted_bi.read().decode("utf-8"))
+        assert bi_payload["build_id"] == "0.3.0-beta.2+b1f5144"
+        assert bi_payload["git_short_sha"] == "b1f5144"
+        assert bi_payload["tag"] == "v0.3.0-beta.2-b1f5144"
+
+    with zipfile.ZipFile(zp, "r") as zf:
+        znames = zf.namelist()
+        assert "kaupklo/kaupklo" in znames
+        assert "kaupklo/BUILD_INFO.json" in znames
+        assert "kaupklo/config/policy.yaml" in znames
+
+    sums = write_sha256_sums([tgz, zp], out_dir / "SHA256SUMS.txt")
+    sums_text = sums.read_text(encoding="utf-8")
+    assert "kaupklo-0.3.0-beta.2-b1f5144-linux-x64.tar.gz" in sums_text
+    assert "kaupklo-0.3.0-beta.2-b1f5144-windows-x64.zip" in sums_text
+
+    # Runtime /api/health reports version + git_sha + build_id
+    ws = tmp_path / "workspace"
+    shutil.copytree(REPO_WORKSPACE, ws)
+    app = create_app(
+        enable_scheduler=False,
+        mount_ui=False,
+        providers_path=REPO_ROOT / "config" / "providers.yaml",
+        policy_path=REPO_ROOT / "config" / "policy.yaml",
+        workspace_dir=ws,
+        ledger_db_path=tmp_path / "ledger.sqlite",
+        kill_switch_path=tmp_path / "KILL_SWITCH",
+        audit_path=tmp_path / "audit.jsonl",
+    )
+    with TestClient(app) as client:
+        h = client.get("/api/health").json()
+        assert h["version"] == "0.3.0-beta.2"
+        assert len(h["git_sha"]) == 7
+        assert h["build_id"] == f"0.3.0-beta.2+{h['git_sha']}"
+

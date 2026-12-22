@@ -23,6 +23,10 @@ hiddenimports = [
     "src.proxy.nordnet_guard",
     "src.gateway.app",
     "src.gateway.ui",
+    "src.quant.exchanges",
+    "src.quant.news_sources",
+    "src.quant.knowledge",
+    "src.version",
 ]
 
 for pkg in ("nicegui", "fastmcp"):

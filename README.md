@@ -67,7 +67,16 @@
 ## Quickstart
 
 ### Option 1 — Desktop App (No Docker / No Python)
-Download a prebuilt bundle for **Linux**, **Windows**, or **macOS** from [GitHub Releases / Actions](https://github.com/vaernes/kaupklo/actions/workflows/build-desktop.yml) (built via `packaging/build_desktop.py`).
+Download the prebuilt archive for your platform directly from **[GitHub Releases](https://github.com/vaernes/kaupklo/releases)** (no GitHub login required; built automatically via `packaging/build_desktop.py`):
+
+| Platform | Release Asset (`<ver>` + 7-char Git hash `<sha>`) | Run after extracting |
+|---|---|---|
+| **Linux (x64)** | `kaupklo-<ver>-<sha>-linux-x64.tar.gz` | `tar -xzf kaupklo-*-linux-x64.tar.gz && ./kaupklo/kaupklo` |
+| **Windows (x64)** | `kaupklo-<ver>-<sha>-windows-x64.zip` | Unzip and run `kaupklo\kaupklo.exe` |
+| **macOS (Apple Silicon)** | `kaupklo-<ver>-<sha>-macos-arm64.tar.gz` | `tar -xzf kaupklo-*-macos-arm64.tar.gz && ./kaupklo/kaupklo` |
+| **Checksums** | `SHA256SUMS.txt` | Verify with `sha256sum -c SHA256SUMS.txt` (or `shasum -a 256 -c`) |
+
+> **Release Versioning Rule:** `pyproject.toml` is the single version source (e.g. `0.3.0b2` → `0.3.0-beta.2`). Every release build stamps the 7-character Git commit hash as its build ID (`<ver>+<sha>` in `BUILD_INFO.json` and `/api/health`, and `kaupklo-<ver>-<sha>-<platform>` in download filenames). Release tags must match `pyproject.toml` (`vMAJOR.MINOR.PATCH`, `vMAJOR.MINOR.PATCH-(alpha|beta|rc).N`, or commit-pinned `v<ver>-<sha>`).
 
 On launch, Kaupklo starts three isolated local sidecar processes (`paper-mcp`, `kaupklo-guard`, and `kaupklo-gateway`) bound strictly to `127.0.0.1`, stores API keys and broker tokens in your OS Keyring, and opens the 3-step **Setup Wizard** at `http://127.0.0.1:8000/ui/setup` defaulting safely to `shadow` mode.
 

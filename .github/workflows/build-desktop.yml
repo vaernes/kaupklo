@@ -5,19 +5,86 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      publish_mode:
+        description: "Release mode: version_with_hash (v<ver>-<sha7>), version_tag (v<ver>), or dry_run"
+        required: true
+        default: "version_with_hash"
+        type: choice
+        options:
+          - version_with_hash
+          - version_tag
+          - dry_run
+      release_tag:
+        description: "Optional explicit tag override when publish_mode=version_tag (must match pyproject.toml)"
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: "Mark GitHub Release as pre-release ('auto' detects pre-release or git-hash suffix)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - "true"
+          - "false"
+
+permissions:
+  contents: read
 
 jobs:
+  prepare:
+    name: Validate Version & Build ID
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      git_sha: ${{ steps.meta.outputs.git_sha }}
+      git_short_sha: ${{ steps.meta.outputs.git_short_sha }}
+      build_id: ${{ steps.meta.outputs.build_id }}
+      asset_prefix: ${{ steps.meta.outputs.asset_prefix }}
+      should_publish: ${{ steps.meta.outputs.should_publish }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Resolve and validate release version & git hash ID
+        id: meta
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          PUBLISH_MODE: ${{ inputs.publish_mode || 'dry_run' }}
+          CUSTOM_TAG: ${{ inputs.release_tag || '' }}
+          PRERELEASE: ${{ inputs.prerelease || 'auto' }}
+        run: |
+          python -m src.version \
+            --ref-type "$REF_TYPE" \
+            --ref-name "$REF_NAME" \
+            --publish-mode "$PUBLISH_MODE" \
+            --custom-tag "$CUSTOM_TAG" \
+            --prerelease "$PRERELEASE" \
+            --git-sha "$GITHUB_SHA" \
+            --github-output "$GITHUB_OUTPUT"
+
   build:
+    name: Build (${{ matrix.platform }})
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
-            artifact: kaupklo-linux-x64
+            platform: linux-x64
+            archive_format: tar.gz
           - os: windows-latest
-            artifact: kaupklo-windows-x64
+            platform: windows-x64
+            archive_format: zip
           - os: macos-latest
-            artifact: kaupklo-macos-arm64
+            platform: macos-arm64
+            archive_format: tar.gz
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -28,10 +95,80 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[desktop]"
-      - name: Build standalone bundle
-        run: python packaging/build_desktop.py
-      - name: Upload bundle artifact
+      - name: Build and package standalone bundle
+        run: >
+          python packaging/build_desktop.py
+          --archive-name "${{ needs.prepare.outputs.asset_prefix }}-${{ matrix.platform }}"
+          --archive-format "${{ matrix.archive_format }}"
+          --git-sha "${{ needs.prepare.outputs.git_sha }}"
+          --tag "${{ needs.prepare.outputs.release_tag }}"
+          --output-dir dist/release
+      - name: Upload bundle archive artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: dist/kaupklo
+          name: ${{ needs.prepare.outputs.asset_prefix }}-${{ matrix.platform }}
+          path: dist/release/${{ needs.prepare.outputs.asset_prefix }}-${{ matrix.platform }}.${{ matrix.archive_format }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release (${{ needs.prepare.outputs.release_tag }})
+    needs: [prepare, build]
+    if: needs.prepare.outputs.should_publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download packaged desktop bundles
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          LC_ALL=C sha256sum kaupklo-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.release_tag }}
+          BUILD_ID: ${{ needs.prepare.outputs.build_id }}
+          GIT_SHA: ${{ needs.prepare.outputs.git_sha }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          PRERELEASE_ARGS=()
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            PRERELEASE_ARGS=(--prerelease)
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --target "$GITHUB_SHA" \
+              --title "Kaupklo $TAG ($BUILD_ID)" \
+              --notes "Build ID: \`$BUILD_ID\` (commit \`$GIT_SHA\`)" \
+              --generate-notes \
+              "${PRERELEASE_ARGS[@]}"
+          fi
+
+          RELEASE_URL="$(gh release view "$TAG" --json url -q .url)"
+          {
+            echo "## Published Desktop Release: \`$TAG\`"
+            echo ""
+            echo "- **Build ID:** \`$BUILD_ID\`"
+            echo "- **Commit:** \`$GIT_SHA\`"
+            echo "- **Release page:** $RELEASE_URL"
+            echo ""
+            echo "| Asset | Direct Download |"
+            echo "|---|---|"
+            for f in release-assets/*; do
+              fname="$(basename "$f")"
+              echo "| \`$fname\` | https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${fname} |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -54,6 +54,7 @@ from src.quant.ledger import (
 )
 from src.quant.news_sources import NewsSourceRegistry
 from src.quant.readiness import evaluate_shadow_readiness
+from src.version import get_build_info
 
 ChatStreamHandler = Callable[
     [str, str, str, str, str | None],
@@ -293,7 +294,8 @@ def create_app(
             if enable_scheduler:
                 gw.heartbeats.shutdown()
 
-    application = FastAPI(title="Kaupklo Gateway", version="0.3.0-beta.2", lifespan=lifespan)
+    build_info = get_build_info()
+    application = FastAPI(title="Kaupklo Gateway", version=build_info.build_id, lifespan=lifespan)
     application.state.gateway = gw
 
     @application.get("/")
@@ -308,6 +310,9 @@ def create_app(
         fee_class, slippage = gw.sync_cost_model()
         return {
             "status": "ok",
+            "version": build_info.version,
+            "git_sha": build_info.git_short_sha,
+            "build_id": build_info.build_id,
             "execution_mode": mode,
             "direct_llm_confirmed": confirm,
             "lead_approval_mode": gw.lead_approval_mode(),

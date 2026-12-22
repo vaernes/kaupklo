@@ -13,3 +13,4 @@ Follow all rules defined in `GEMINI.md` and `ARCHITECTURE.md`.
 1. Default to `shadow` or `guarded_approval` against a local mock / paper-trading MCP before connecting Nordnet MCP.
 2. When testing `direct_llm` mode, test against paper-trading first and confirm `KILL_SWITCH` still blocks orders immediately.
 3. Work through `IMPLEMENTATION_PLAN.md` phase by phase and run `pytest -q` after each change.
+4. **Release Versioning Rule (`src/version.py`):** Keep `pyproject.toml` as the single version source (`0.3.0b2` → `0.3.0-beta.2`). Every desktop release stamps the 7-char Git commit SHA as build ID (`<ver>+<sha7>` in `BUILD_INFO.json` and `/api/health`, `kaupklo-<ver>-<sha7>-<platform>` in archives). Release tags must match `pyproject.toml` (`vMAJOR.MINOR.PATCH`, `vMAJOR.MINOR.PATCH-(alpha|beta|rc).N`, or commit-pinned `v<ver>-<sha7>`) and are validated automatically in `.github/workflows/build-desktop.yml`.
