@@ -204,7 +204,15 @@ class NewsAnnouncement(BaseModel):
     oam_mandatory: bool = False
     info_required: bool = False
     body: str | None = None
-    source: Literal["newsweb_json", "rss_fallback"] = "newsweb_json"
+    source: Literal[
+        "newsweb_json",
+        "rss_fallback",
+        "rss_feed",
+        "sec_edgar",
+        "finnhub",
+        "alpha_vantage",
+        "marketaux",
+    ] = "newsweb_json"
 
 
 class TickerSnapshotMeta(BaseModel):
@@ -614,6 +622,8 @@ def ingest_daily_snapshot(
     http_client: httpx.Client | None = None,
     newsweb_api_base: str | None = DEFAULT_NEWSWEB_API_URL,
     rss_fallback_urls: Mapping[str, str] | str | None = None,
+    news_source_registry: Any = None,
+    exchange_registry: Any = None,
     rate_limit_sec: float = 0.25,
     overwrite: bool = False,
 ) -> IngestManifest:
@@ -630,9 +640,28 @@ def ingest_daily_snapshot(
     if manifest_path.exists() and not overwrite:
         raise FileExistsError(f"Immutable snapshot already exists for run_id={run_id}")
 
-    canon_tickers = sorted({canonical_ticker(t) for t in tickers if canonical_ticker(t)})
+    canon_tickers: list[str] = []
+    yahoo_map: dict[str, str] = {}
+    raw_source_map: dict[str, str] = {}
+    for raw_t in tickers:
+        if not str(raw_t).strip():
+            continue
+        if exchange_registry is not None:
+            _ex, canon, yahoo = exchange_registry.resolve_ticker(raw_t)
+        else:
+            canon = canonical_ticker(raw_t)
+            yahoo = to_yahoo_symbol(raw_t)
+        if canon not in yahoo_map:
+            canon_tickers.append(canon)
+            yahoo_map[canon] = yahoo
+            raw_source_map[canon] = raw_t
+    canon_tickers.sort()
     fetcher: OhlcvFetcher = ohlcv_fetcher or (
-        lambda t, d: fetch_yfinance_ohlcv(t, end_date=d, lookback_calendar_days=lookback_calendar_days)
+        lambda t, d: fetch_yfinance_ohlcv(
+            yahoo_map.get(t, t),
+            end_date=d,
+            lookback_calendar_days=lookback_calendar_days,
+        )
     )
 
     tickers_ingested: dict[str, TickerSnapshotMeta] = {}
@@ -657,15 +686,25 @@ def ingest_daily_snapshot(
             tickers_failed[ticker] = f"{type(exc).__name__}: {exc}"
 
     from_date = target_date - timedelta(days=news_lookback_days)
-    announcements = fetch_newsweb_announcements(
-        canon_tickers,
-        from_date=from_date,
-        to_date=target_date,
-        client=http_client,
-        api_base=newsweb_api_base,
-        rate_limit_sec=rate_limit_sec,
-        rss_fallback_urls=rss_fallback_urls,
-    )
+    if news_source_registry is not None:
+        announcements = news_source_registry.fetch_for_tickers(
+            [raw_source_map.get(t, t) for t in canon_tickers],
+            from_date=from_date,
+            to_date=target_date,
+            exchanges=exchange_registry,
+            http_client=http_client,
+            rate_limit_sec=rate_limit_sec,
+        )
+    else:
+        announcements = fetch_newsweb_announcements(
+            canon_tickers,
+            from_date=from_date,
+            to_date=target_date,
+            client=http_client,
+            api_base=newsweb_api_base,
+            rate_limit_sec=rate_limit_sec,
+            rss_fallback_urls=rss_fallback_urls,
+        )
 
     news_relpath = "01_newsweb.json"
     news_payload = {

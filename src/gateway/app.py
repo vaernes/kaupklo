@@ -44,12 +44,14 @@ from src.gateway.notifications import (
 )
 from src.gateway.scheduler import HeartbeatManager
 from src.gateway.ui import mount_control_ui
+from src.quant.exchanges import ExchangeRegistry
 from src.quant.ledger import (
     FeeClass,
     HonestOutcomeLedger,
     compare_fee_models,
     normalize_fee_class,
 )
+from src.quant.news_sources import NewsSourceRegistry
 from src.quant.readiness import evaluate_shadow_readiness
 
 ChatStreamHandler = Callable[
@@ -113,6 +115,18 @@ class ProviderTestRequest(BaseModel):
     api_key: str | None = None
 
 
+class NewsSourceConfigureRequest(BaseModel):
+    source_id: str
+    enabled: bool | None = None
+    api_key: str | None = None
+    default_feed_url: str | None = None
+
+
+class NewsSourceTestRequest(BaseModel):
+    source_id: str
+    api_key: str | None = None
+
+
 @dataclass
 class GatewayState:
     providers_path: Path
@@ -129,6 +143,8 @@ class GatewayState:
     heartbeats: HeartbeatManager
     setup_marker_path: Path | None = None
     secret_store: SecretStore | None = None
+    exchanges: ExchangeRegistry | None = None
+    news_sources: NewsSourceRegistry | None = None
     ui_mounted: bool = False
     chat_handler: ChatStreamHandler | None = None
 
@@ -187,11 +203,19 @@ def _build_default_state(
     notifier_backend: str | None = None,
     setup_marker_path: Path | None = None,
     secret_store: SecretStore | None = None,
+    exchanges_path: Path | None = None,
+    news_sources_path: Path | None = None,
     heartbeats: HeartbeatManager | None = None,
     chat_handler: ChatStreamHandler | None = None,
 ) -> GatewayState:
     prov = providers_path or Path(os.environ.get("PROVIDERS_PATH", "config/providers.yaml"))
     pol = policy_path or Path(os.environ.get("POLICY_SUMMARY_PATH", "config/policy.yaml"))
+    ex_path = exchanges_path or Path(
+        os.environ.get("EXCHANGES_PATH", str(pol.parent / "exchanges.yaml"))
+    )
+    ns_path = news_sources_path or Path(
+        os.environ.get("NEWS_SOURCES_PATH", str(pol.parent / "news_sources.yaml"))
+    )
     ws = workspace_dir or Path(os.environ.get("WORKSPACE_DIR", "workspace"))
     db = ledger_db_path or Path(
         os.environ.get("LEDGER_DB_PATH", "data/gateway/outcome_ledger.sqlite")
@@ -221,6 +245,8 @@ def _build_default_state(
         or HeartbeatManager(),
         setup_marker_path=setup_marker,
         secret_store=secret_store,
+        exchanges=ExchangeRegistry(ex_path),
+        news_sources=NewsSourceRegistry(ns_path),
         chat_handler=chat_handler,
     )
     if heartbeats is None:
@@ -679,6 +705,51 @@ def create_app(
             req.provider.strip(),
             api_key_override=req.api_key,
         )
+
+    @application.get("/api/exchanges")
+    def list_exchanges_endpoint() -> dict[str, Any]:
+        reg = gw.exchanges or ExchangeRegistry()
+        return reg.to_api_payload()
+
+    @application.get("/api/news-sources")
+    def list_news_sources_endpoint() -> list[dict[str, Any]]:
+        reg = gw.news_sources or NewsSourceRegistry()
+        return reg.list_sources()
+
+    @application.post("/api/news-sources/test")
+    async def test_news_source_endpoint(req: NewsSourceTestRequest) -> dict[str, Any]:
+        reg = gw.news_sources or NewsSourceRegistry()
+        return await reg.test_source(req.source_id.strip(), api_key_override=req.api_key)
+
+    @application.post("/api/news-sources/configure")
+    def configure_news_source_endpoint(req: NewsSourceConfigureRequest) -> dict[str, Any]:
+        reg = gw.news_sources or NewsSourceRegistry()
+        if not reg.config_path.exists():
+            raise HTTPException(status_code=404, detail="news_sources.yaml not found")
+        raw = yaml.safe_load(reg.config_path.read_text(encoding="utf-8")) or {}
+        sources_map = raw.get("sources") or {}
+        if req.source_id not in sources_map:
+            raise HTTPException(status_code=404, detail=f"Unknown news source: {req.source_id}")
+
+        cfg = dict(sources_map[req.source_id])
+        if req.enabled is not None:
+            cfg["enabled"] = bool(req.enabled)
+        if req.default_feed_url is not None:
+            cfg["default_feed_url"] = req.default_feed_url.strip()
+
+        # Store API key ONLY in SecretStore + gateway env (never in YAML or response).
+        if req.api_key and req.api_key.strip():
+            env_name = str(cfg.get("api_key_env") or "")
+            if env_name:
+                if gw.secret_store is not None:
+                    gw.secret_store.set_secret(env_name, req.api_key.strip())
+                os.environ[env_name] = req.api_key.strip()
+
+        sources_map[req.source_id] = cfg
+        raw["sources"] = sources_map
+        atomic_write_text(reg.config_path, yaml.safe_dump(raw, sort_keys=False))
+        reg.reload()
+        return next(item for item in reg.list_sources() if item["id"] == req.source_id)
 
     @application.websocket("/ws/console")
     async def agent_console_ws(websocket: WebSocket) -> None:

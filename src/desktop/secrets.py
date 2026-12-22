@@ -18,6 +18,10 @@ GATEWAY_SECRET_KEYS = frozenset(
         "OPENAI_API_KEY",
         "OLLAMA_DUMMY_KEY",
         "LITELLM_API_KEY",
+        "FINNHUB_API_KEY",
+        "ALPHA_VANTAGE_API_KEY",
+        "MARKETAUX_API_KEY",
+        "SEC_EDGAR_USER_AGENT",
     }
 )
 GUARD_SECRET_KEYS = frozenset({"NORDNET_MCP_TOKEN"})

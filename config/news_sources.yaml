@@ -1,0 +1,62 @@
+# Pluggable News & Official Disclosure Source Registry
+# Official exchange filing feeds work without API keys.
+# Authenticated financial news APIs read their API key ONLY from OS Keyring / env vars
+# (never store secrets in this file, workspace/, or LLM prompts).
+
+sources:
+  # --- Official Exchange Filings (free, structured) ---
+  oslobors_newsweb:
+    type: "newsweb_json"
+    label: "Oslo Børs NewsWeb"
+    base_url: "https://api3.oslo.oslobors.no"
+    exchanges: ["XOSL"]
+    requires_api_key: false
+    enabled: true
+
+  sec_edgar:
+    type: "sec_edgar"
+    label: "SEC EDGAR Filings (8-K / 10-Q / 10-K)"
+    base_url: "https://data.sec.gov"
+    tickers_url: "https://www.sec.gov/files/company_tickers.json"
+    user_agent_env: "SEC_EDGAR_USER_AGENT"
+    default_user_agent: "Kaupklo/0.3 (self-hosted-workbench)"
+    exchanges: ["XNAS", "XNYS"]
+    requires_api_key: false
+    enabled: true
+
+  nordic_cision_rss:
+    type: "rss_feed"
+    label: "Nordic Regulatory RSS (Cision / MFN)"
+    feed_urls: {}   # Optional per-ticker RSS mapping, e.g. { "VOLV-B.ST": "https://..." }
+    default_feed_url: ""
+    exchanges: ["XSTO", "XCSE", "XHEL"]
+    requires_api_key: false
+    enabled: true
+
+  # --- Authenticated Financial News APIs (Bring Your Own API Key) ---
+  finnhub:
+    type: "finnhub"
+    label: "Finnhub Company News"
+    base_url: "https://finnhub.io/api/v1"
+    api_key_env: "FINNHUB_API_KEY"
+    exchanges: ["XOSL", "XSTO", "XCSE", "XHEL", "XNAS", "XNYS", "XETR", "XLON"]
+    requires_api_key: true
+    enabled: false
+
+  alpha_vantage:
+    type: "alpha_vantage"
+    label: "Alpha Vantage News & Sentiment"
+    base_url: "https://www.alphavantage.co/query"
+    api_key_env: "ALPHA_VANTAGE_API_KEY"
+    exchanges: ["XNAS", "XNYS"]
+    requires_api_key: true
+    enabled: false
+
+  marketaux:
+    type: "marketaux"
+    label: "Marketaux Financial News"
+    base_url: "https://api.marketaux.com/v1/news/all"
+    api_key_env: "MARKETAUX_API_KEY"
+    exchanges: ["XOSL", "XSTO", "XCSE", "XHEL", "XNAS", "XNYS", "XETR", "XLON"]
+    requires_api_key: true
+    enabled: false

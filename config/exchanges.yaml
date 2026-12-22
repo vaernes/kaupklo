@@ -1,0 +1,126 @@
+# Stock Exchange Registry for Kaupklo (multi-exchange Nordnet support)
+# Each entry maps a canonical MIC code to Yahoo Finance suffix, currency,
+# market hours, timezone, and default official disclosure / news source.
+
+default_exchange: "XOSL"
+
+# Nordnet Norway currency conversion fee (FX spread) per side when trading
+# instruments denominated in a currency other than account_base_currency (NOK).
+# - auto_fx:   0.25% per side (automatic conversion on standard accounts)
+# - manual_fx: 0.075% per side (manual exchange via currency account / valutakonto)
+fx_model:
+  account_base_currency: "NOK"
+  mode: "auto_fx"
+  auto_fx_bps_per_side: 25.0
+  manual_fx_bps_per_side: 7.5
+
+exchanges:
+  # --- Nordic ---
+  XOSL:
+    name: "Oslo Børs"
+    region: "nordic"
+    country: "NO"
+    yahoo_suffix: ".OL"
+    currency: "NOK"
+    timezone: "Europe/Oslo"
+    open_time: "09:00"
+    close_time: "16:25"
+    eod_scan_time: "17:00"
+    open_pricing_time: "09:05"
+    news_sources: ["oslobors_newsweb"]
+    enabled: true
+  XSTO:
+    name: "Nasdaq Stockholm"
+    region: "nordic"
+    country: "SE"
+    yahoo_suffix: ".ST"
+    currency: "SEK"
+    timezone: "Europe/Stockholm"
+    open_time: "09:00"
+    close_time: "17:30"
+    eod_scan_time: "18:00"
+    open_pricing_time: "09:05"
+    news_sources: ["nordic_cision_rss"]
+    enabled: true
+  XCSE:
+    name: "Nasdaq Copenhagen"
+    region: "nordic"
+    country: "DK"
+    yahoo_suffix: ".CO"
+    currency: "DKK"
+    timezone: "Europe/Copenhagen"
+    open_time: "09:00"
+    close_time: "17:00"
+    eod_scan_time: "17:30"
+    open_pricing_time: "09:05"
+    news_sources: ["nordic_cision_rss"]
+    enabled: true
+  XHEL:
+    name: "Nasdaq Helsinki"
+    region: "nordic"
+    country: "FI"
+    yahoo_suffix: ".HE"
+    currency: "EUR"
+    timezone: "Europe/Helsinki"
+    open_time: "10:00"
+    close_time: "18:30"
+    eod_scan_time: "19:00"
+    open_pricing_time: "10:05"
+    news_sources: ["nordic_cision_rss"]
+    enabled: true
+
+  # --- US ---
+  XNAS:
+    name: "NASDAQ"
+    region: "us"
+    country: "US"
+    yahoo_suffix: ""
+    currency: "USD"
+    timezone: "America/New_York"
+    open_time: "09:30"
+    close_time: "16:00"
+    eod_scan_time: "16:30"
+    open_pricing_time: "09:35"
+    news_sources: ["sec_edgar"]
+    enabled: true
+  XNYS:
+    name: "New York Stock Exchange"
+    region: "us"
+    country: "US"
+    yahoo_suffix: ""
+    currency: "USD"
+    timezone: "America/New_York"
+    open_time: "09:30"
+    close_time: "16:00"
+    eod_scan_time: "16:30"
+    open_pricing_time: "09:35"
+    news_sources: ["sec_edgar"]
+    enabled: true
+
+  # --- Europe ---
+  XETR:
+    name: "Deutsche Börse Xetra"
+    region: "eu"
+    country: "DE"
+    yahoo_suffix: ".DE"
+    currency: "EUR"
+    timezone: "Europe/Berlin"
+    open_time: "09:00"
+    close_time: "17:30"
+    eod_scan_time: "18:00"
+    open_pricing_time: "09:05"
+    news_sources: []
+    enabled: true
+  XLON:
+    name: "London Stock Exchange"
+    region: "eu"
+    country: "GB"
+    yahoo_suffix: ".L"
+    currency: "GBP"
+    timezone: "Europe/London"
+    open_time: "08:00"
+    close_time: "16:30"
+    eod_scan_time: "17:00"
+    open_pricing_time: "08:05"
+    news_sources: []
+    enabled: true

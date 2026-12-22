@@ -9,7 +9,7 @@
 [![LLM](https://img.shields.io/badge/LLM-OpenAI--Compatible-6f42c1)](config/providers.yaml)
 [![Code Style: Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
-**Kaupklo** (`0.3.0-beta.2`) is a self-hosted, model-agnostic stock market monitoring and trading workbench for Oslo Børs (`.OL`) via Nordnet MCP. It pairs deterministic quantitative rules and fail-closed broker policy enforcement with plain-text **ICM (Interpretable Context Methodology)** memory and an **Honest Outcome Ledger**.
+**Kaupklo** (`0.3.0-beta.2`) is a self-hosted, model-agnostic stock market monitoring and trading workbench for **Nordic, US, and European exchanges** via Nordnet MCP. It pairs deterministic quantitative rules and fail-closed broker policy enforcement with plain-text **ICM (Interpretable Context Methodology)** memory and an **Honest Outcome Ledger**.
 
 ![Kaupklo Control UI — Honest Outcome Ledger & Nordnet Fee Models](docs/screenshots/honest-outcome-ledger.png)
 
@@ -48,8 +48,8 @@
       <sub><strong>Kill Switch</strong><br />1-click stop, confirmed release</sub>
     </td>
     <td align="center" width="320">
-      <a href="docs/screenshots/heartbeats-providers.png"><img src="docs/screenshots/heartbeats-providers.png" alt="Heartbeats and Providers" width="300" /></a><br />
-      <sub><strong>Heartbeats &amp; Providers</strong><br />Scheduled scans &amp; API status</sub>
+      <a href="docs/screenshots/heartbeats-providers.png"><img src="docs/screenshots/heartbeats-providers.png" alt="Heartbeats, Exchanges, and News Sources" width="300" /></a><br />
+      <sub><strong>Exchanges &amp; Sources</strong><br />Scans, markets &amp; news connectors</sub>
     </td>
   </tr>
 </table>
@@ -57,9 +57,10 @@
 ## Key Capabilities
 
 - **Fail-Closed `FastMCP` Broker Proxy (`src/proxy/`):** Sole process holding `NORDNET_MCP_TOKEN`. Enforces default-deny tool filtering, allowlist, `LIMIT`-only orders, per-order/daily caps, ±2% live quote price band, `audit.jsonl` idempotency-key deduplication, configurable `broker_schema` aliases for Nordnet MCP, and an instant `KILL_SWITCH`.
-- **Deterministic Quant Engine & NewsWeb Ingestion (`src/quant/`):** Fetches `.OL` daily OHLCV via standalone `yfinance` and Oslo Børs disclosures from `api3.oslo.oslobors.no/v1/newsreader/list` (with optional RSS fallback) into immutable SHA-256-hashed snapshots, scores `SMA50`/`SMA200`/`ATR14` trends, enforces ratcheting trailing-stop exits (bypassing LLMs), and renders headless `mplfinance` approval charts.
+- **Deterministic Quant Engine & Multi-Exchange Data (`src/quant/`):** Supports **8 Nordnet exchanges** (`XOSL` `.OL`, `XSTO` `.ST`, `XCSE` `.CO`, `XHEL` `.HE`, `XNAS`, `XNYS`, `XETR` `.DE`, `XLON` `.L`) configured in `config/exchanges.yaml` with split/dividend-adjusted daily OHLCV, timezone/market-hour metadata, and Nordnet cross-currency FX spread modeling (`auto_fx` / `manual_fx`). Scores `SMA50`/`SMA200`/`ATR14` trends, enforces ratcheting trailing-stop exits (bypassing LLMs), and renders headless `mplfinance` approval charts.
+- **Pluggable Filings & Authenticated News Sources (`src/quant/news_sources.py`):** Configured in `config/news_sources.yaml`. Combines free official exchange filings (**Oslo Børs NewsWeb**, **SEC EDGAR** `8-K`/`10-Q`/`10-K`, and **Nordic Cision/MFN RSS**) with optional user-authenticated financial news APIs (**Finnhub**, **Alpha Vantage**, **Marketaux**) whose API keys stay strictly in your OS Keyring / gateway env.
 - **OpenAI-Compatible Hot-Swap Router & Dual Agents (`src/gateway/`):** Uses `Pydantic AI`'s `OpenAICompatibleProvider` + `config/providers.yaml` (zero vendor SDKs) to switch between Mistral, Gemini, OpenAI, Ollama, vLLM, or LiteLLM on the fly. Runs a tool-less **Market Scout** (asymmetric catalyst veto) and **Trade Manager** (plus opt-in **Direct Trader**), updating append-only per-ticker dossiers capped at 15 entries.
-- **Honest Outcome Ledger & 20-Day Shadow Gate (`src/quant/ledger.py`, `src/quant/readiness.py`):** Logs every signal, exclusion, veto, shadow block, and trade in SQLite with modeled Nordnet Mini/Normal fees, slippage, R-multiples, and provenance hashes. Tracks distinct shadow trading days via `/api/readiness` before live Nordnet cutover.
+- **Honest Outcome Ledger & 20-Day Shadow Gate (`src/quant/ledger.py`, `src/quant/readiness.py`):** Logs every signal, exclusion, veto, shadow trade, `PENDING_APPROVAL`, and live fill in SQLite with modeled Nordnet fees (`mini`, `normal`, `bonus`, `vip`, `student`, `zero`), slippage, R-multiples, and provenance hashes. Tracks distinct shadow trading days and expectancy warnings via `/api/readiness` before live Nordnet cutover.
 - **Localhost Control UI & Desktop Mode (`src/gateway/ui.py`, `src/desktop/`):** 6-workspace NiceGUI Control UI (`Agent Console`, `Lead Inbox`, `Chart & Dossier`, `Order Gate`, `Honest Outcome Ledger`, `Heartbeats & Providers`), `APScheduler` weekday heartbeats (`17:00` and `09:05 Europe/Oslo`), WebSocket streaming (`/ws/console`), OS Keyring secret isolation, and a 3-step first-run **Setup Wizard** (`/ui/setup`).
 - **Read/Ack-Only Notification Adapters (`src/gateway/notifications.py`):** Defaults to `NoOpNotifier`, with pluggable **SIGNL4** (webhook, REST v2 `X-S4-Api-Key`, outbound ack logger at `/api/notifications/ack/signl4`), **`ntfy`**, and **Telegram** adapters. Mobile acks never trigger broker orders.
 

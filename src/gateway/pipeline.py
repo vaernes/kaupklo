@@ -246,6 +246,8 @@ async def run_eod_scan_job(
             run_date=target_run,
             ohlcv_fetcher=ohlcv_fetcher,
             http_client=http_client,
+            news_source_registry=state.news_sources,
+            exchange_registry=state.exchanges,
             rate_limit_sec=rate_limit_sec,
         )
 

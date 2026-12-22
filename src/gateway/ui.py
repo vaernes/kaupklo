@@ -1133,6 +1133,139 @@ def _build_control_ui_page() -> None:
                 providers_table.update()
                 ui.notify("Reloaded providers.yaml", color="positive")
 
+            ui.separator().classes("my-4")
+            ui.label("Connected Stock Exchanges (Nordic, US & Europe)").classes(
+                "text-base font-bold mb-2"
+            )
+            ex_reg = state.exchanges
+            ex_rows = (
+                [
+                    {
+                        "mic": e["mic"],
+                        "name": e["name"],
+                        "region": e["region"].upper(),
+                        "suffix": e["yahoo_suffix"] or "(none)",
+                        "currency": e["currency"],
+                        "hours": f"{e['open_time']}–{e['close_time']} {e['timezone']}",
+                        "fx": f"{e['fx_bps_per_side']:.1f} bps/side"
+                        if e["fx_bps_per_side"] > 0
+                        else "Base (0 bps)",
+                        "sources": ", ".join(e["news_sources"]) or "—",
+                    }
+                    for e in ex_reg.to_api_payload()["exchanges"]
+                ]
+                if ex_reg is not None
+                else []
+            )
+            ui.table(
+                columns=[
+                    {"name": "mic", "label": "MIC", "field": "mic", "align": "left"},
+                    {"name": "name", "label": "Exchange", "field": "name", "align": "left"},
+                    {"name": "region", "label": "Region", "field": "region", "align": "left"},
+                    {"name": "suffix", "label": "Suffix", "field": "suffix", "align": "left"},
+                    {"name": "currency", "label": "Currency", "field": "currency", "align": "left"},
+                    {"name": "hours", "label": "Hours", "field": "hours", "align": "left"},
+                    {"name": "fx", "label": "Nordnet FX", "field": "fx", "align": "right"},
+                    {"name": "sources", "label": "Default Filings", "field": "sources", "align": "left"},
+                ],
+                rows=ex_rows,
+                row_key="mic",
+            ).classes("w-full mb-4")
+
+            ui.label("News & Official Filing Sources").classes("text-base font-bold mb-2")
+            ns_reg = state.news_sources
+            ns_rows_data = ns_reg.list_sources() if ns_reg is not None else []
+
+            def _news_table_rows() -> list[dict[str, str]]:
+                items = ns_reg.list_sources() if ns_reg is not None else []
+                return [
+                    {
+                        "id": item["id"],
+                        "label": item["label"],
+                        "type": item["type"],
+                        "exchanges": ", ".join(item["exchanges"]),
+                        "enabled": "Enabled" if item["enabled"] else "Disabled",
+                        "auth": (
+                            "No Key Needed"
+                            if not item["requires_api_key"]
+                            else ("Configured" if item["api_key_configured"] else f"Missing {item['api_key_env']}")
+                        ),
+                    }
+                    for item in items
+                ]
+
+            news_table = ui.table(
+                columns=[
+                    {"name": "label", "label": "Source", "field": "label", "align": "left"},
+                    {"name": "type", "label": "Type", "field": "type", "align": "left"},
+                    {"name": "exchanges", "label": "Exchanges", "field": "exchanges", "align": "left"},
+                    {"name": "enabled", "label": "State", "field": "enabled", "align": "left"},
+                    {"name": "auth", "label": "API Key", "field": "auth", "align": "left"},
+                ],
+                rows=_news_table_rows(),
+                row_key="id",
+            ).classes("w-full mb-2")
+
+            if ns_reg is not None and ns_rows_data:
+                ns_options = {item["id"]: item["label"] for item in ns_rows_data}
+                with ui.card().classes("w-full gap-2"):
+                    ui.label("Connect / Test News Source (Keys stored in OS Keyring only)").classes(
+                        "text-sm font-semibold"
+                    )
+                    with ui.row().classes("w-full gap-3 items-end flex-wrap"):
+                        ns_sel = ui.select(
+                            ns_options,
+                            value=next(iter(ns_options.keys())),
+                            label="Source",
+                        ).classes("min-w-64")
+                        ns_key_in = ui.input(
+                            label="API Key (optional, stored in OS Keyring)",
+                            password=True,
+                            password_toggle_button=True,
+                        ).classes("min-w-64")
+                        ns_enabled_chk = ui.checkbox("Enabled", value=True)
+
+                        def _save_news_source() -> None:
+                            sid = str(ns_sel.value or "")
+                            if not ns_reg.config_path.exists():
+                                ui.notify("news_sources.yaml not found", color="negative")
+                                return
+                            raw_ns = yaml.safe_load(ns_reg.config_path.read_text(encoding="utf-8")) or {}
+                            smap = raw_ns.get("sources") or {}
+                            if sid not in smap:
+                                ui.notify(f"Unknown source: {sid}", color="negative")
+                                return
+                            cfg = dict(smap[sid])
+                            cfg["enabled"] = bool(ns_enabled_chk.value)
+                            if ns_key_in.value and ns_key_in.value.strip():
+                                env_name = str(cfg.get("api_key_env") or "")
+                                if env_name:
+                                    if state.secret_store is not None:
+                                        state.secret_store.set_secret(env_name, ns_key_in.value.strip())
+                                    os.environ[env_name] = ns_key_in.value.strip()
+                                ns_key_in.set_value("")
+                            smap[sid] = cfg
+                            raw_ns["sources"] = smap
+                            atomic_write_text(ns_reg.config_path, yaml.safe_dump(raw_ns, sort_keys=False))
+                            ns_reg.reload()
+                            news_table.rows = _news_table_rows()
+                            news_table.update()
+                            ui.notify(f"Saved {ns_options.get(sid, sid)}", color="positive")
+
+                        async def _test_news_source() -> None:
+                            sid = str(ns_sel.value or "")
+                            res = await ns_reg.test_source(
+                                sid,
+                                api_key_override=ns_key_in.value or None,
+                            )
+                            ui.notify(
+                                f"{ns_options.get(sid, sid)}: {res['detail']}",
+                                color="positive" if res["ok"] else "negative",
+                            )
+
+                        ui.button("Save Source", color="primary", on_click=_save_news_source)
+                        ui.button("Test Source", color="secondary", on_click=_test_news_source)
+
 
 def _build_setup_wizard_page() -> None:
     """First-run 3-step Setup Wizard (zero Docker / zero Python knowledge required)."""
