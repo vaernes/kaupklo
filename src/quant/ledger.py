@@ -11,9 +11,10 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import os
 import sqlite3
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -28,6 +29,33 @@ NORDNET_FEE_SCHEDULE: dict[str, tuple[float, float]] = {
     "mini": (0.0015, 29.0),
     "normal": (0.00049, 79.0),
 }
+
+LEDGER_COLUMNS: list[str] = [
+    "id",
+    "entry_id",
+    "recorded_at",
+    "run_id",
+    "execution_mode",
+    "strategy_id",
+    "model_provider",
+    "model_name",
+    "ticker",
+    "side",
+    "status",
+    "reason",
+    "quantity",
+    "entry_price",
+    "planned_stop",
+    "exit_price",
+    "closed_at",
+    "gross_pnl_nok",
+    "modeled_costs_nok",
+    "net_pnl_nok",
+    "gross_r",
+    "cost_r",
+    "net_r",
+    "provenance_sha256",
+]
 
 
 def compute_nordnet_fee_nok(notional_nok: float, fee_class: FeeClass = "mini") -> float:
@@ -71,6 +99,7 @@ class LedgerSummary:
     total_net_pnl_nok: float
     avg_net_r: float | None
     max_drawdown_nok: float
+    shadow_count: int = 0
 
 
 class HonestOutcomeLedger:
@@ -143,7 +172,7 @@ class HonestOutcomeLedger:
         planned_stop: float | None = None,
         provenance_payload: dict | None = None,
     ) -> None:
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = datetime.now(UTC).isoformat()
         prov_hash = compute_provenance_hash(
             provenance_payload
             or {
@@ -244,7 +273,7 @@ class HonestOutcomeLedger:
                 """,
                 (
                     exit_price,
-                    closed_at or datetime.now(timezone.utc).isoformat(),
+                    closed_at or datetime.now(UTC).isoformat(),
                     gross_pnl,
                     costs,
                     net_pnl,
@@ -271,6 +300,7 @@ class HonestOutcomeLedger:
         vetoed = sum(1 for r in rows if r["status"] == "VETOED")
         excluded = sum(1 for r in rows if r["status"] == "EXCLUDED")
         denied_aborted = sum(1 for r in rows if r["status"] in {"DENIED", "ABORTED"})
+        shadow_count = sum(1 for r in rows if r["status"] == "SHADOW")
 
         gross_total = round(sum(float(r["gross_pnl_nok"] or 0.0) for r in closed), 2)
         costs_total = round(sum(float(r["modeled_costs_nok"] or 0.0) for r in closed), 2)
@@ -306,6 +336,7 @@ class HonestOutcomeLedger:
             total_net_pnl_nok=net_total,
             avg_net_r=avg_net_r,
             max_drawdown_nok=round(max_dd, 2),
+            shadow_count=shadow_count,
         )
 
     def list_rows(self, limit: int = 100, execution_mode: str | None = None) -> list[dict]:
@@ -319,31 +350,55 @@ class HonestOutcomeLedger:
         with self._connect() as conn:
             return [dict(r) for r in conn.execute(query, tuple(params)).fetchall()]
 
-    def export_csv(self, output_path: Path) -> Path:
+    def export_csv(self, output_path: Path, *, execution_mode: str | None = None) -> Path:
+        query = "SELECT * FROM outcome_ledger"
+        params: tuple = ()
+        if execution_mode:
+            query += " WHERE execution_mode = ?"
+            params = (execution_mode,)
+        query += " ORDER BY id ASC"
         with self._connect() as conn:
-            rows = conn.execute("SELECT * FROM outcome_ledger ORDER BY id ASC").fetchall()
+            rows = conn.execute(query, params).fetchall()
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        fieldnames = (
-            list(rows[0].keys())
-            if rows
-            else [
-                "id",
-                "entry_id",
-                "recorded_at",
-                "run_id",
-                "execution_mode",
-                "strategy_id",
-                "ticker",
-                "side",
-                "status",
-                "net_pnl_nok",
-                "net_r",
-                "provenance_sha256",
-            ]
-        )
-        with output_path.open("w", newline="", encoding="utf-8") as fh:
-            writer = csv.DictWriter(fh, fieldnames=fieldnames)
-            writer.writeheader()
-            for r in rows:
-                writer.writerow(dict(r))
+        fieldnames = list(rows[0].keys()) if rows else LEDGER_COLUMNS
+        tmp_path = output_path.parent / f".{output_path.name}.{os.getpid()}.tmp"
+        try:
+            with tmp_path.open("w", newline="", encoding="utf-8") as fh:
+                writer = csv.DictWriter(fh, fieldnames=fieldnames)
+                writer.writeheader()
+                for r in rows:
+                    writer.writerow(dict(r))
+            os.replace(tmp_path, output_path)
+        except Exception:
+            if tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+            raise
+        return output_path
+
+    def export_json(self, output_path: Path, *, execution_mode: str | None = None) -> Path:
+        query = "SELECT * FROM outcome_ledger"
+        params: tuple = ()
+        if execution_mode:
+            query += " WHERE execution_mode = ?"
+            params = (execution_mode,)
+        query += " ORDER BY id ASC"
+        with self._connect() as conn:
+            rows = [dict(r) for r in conn.execute(query, params).fetchall()]
+        payload = {
+            "execution_mode": execution_mode or "ALL",
+            "summary": asdict(self.summarize(execution_mode=execution_mode)),
+            "rows": rows,
+        }
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = output_path.parent / f".{output_path.name}.{os.getpid()}.tmp"
+        try:
+            tmp_path.write_text(
+                json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            os.replace(tmp_path, output_path)
+        except Exception:
+            if tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+            raise
         return output_path

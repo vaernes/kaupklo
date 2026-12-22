@@ -12,10 +12,10 @@ import matplotlib
 matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
-from matplotlib.lines import Line2D
 import mplfinance as mpf
 import numpy as np
 import pandas as pd
+from matplotlib.lines import Line2D
 
 
 def load_ohlcv(path: Path) -> pd.DataFrame:
@@ -126,7 +126,7 @@ def render_approval_chart(
         style="yahoo",
         volume=True,
         addplot=addplots,
-        hlines=dict(hlines=[limit_price], colors=[limit_color], linestyle="--", linewidths=1.6),
+        hlines={"hlines": [limit_price], "colors": [limit_color], "linestyle": "--", "linewidths": 1.6},
         panel_ratios=(3, 1),
         figsize=(12, 7),
         title=title,

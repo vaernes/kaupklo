@@ -20,14 +20,14 @@ Build **Kaupklo**, a self-hosted, 24/7 stock monitoring and trading workbench in
 | **Web Control UI** | NiceGUI (starter) or React + Vite + TradingView Lightweight Charts | Served on `127.0.0.1:8000` (Tailscale/SSH for remote access). Holds no secrets. |
 | **Trading Gateway Daemon** | Python FastAPI + WebSockets + `APScheduler` | Runs in `kaupklo-gateway` container. Owns chat sessions, schedules, LLM router, ledger API, and ICM I/O. No Nordnet token. |
 | **OpenAI-Compatible Router** | `Pydantic AI` (`OpenAIChatModel` + `OpenAICompatibleProvider`) | Resolves provider + model dynamically from `config/providers.yaml`. |
-| **Market Scout Agent** | Pydantic AI Agent + OpenBB + NewsWeb RSS | RO on `strategies`/`rules`; RW on `leads/inbox/` and append-only `stocks/`. No broker tools. |
+| **Market Scout Agent** | Pydantic AI Agent + yfinance (or OpenBB v5 openbb-yfinance) + NewsWeb JSON/RSS | RO on `strategies`/`rules`; RW on `leads/inbox/` and append-only `stocks/`. No broker tools. |
 | **Trade Manager Agent** | Pydantic AI Agent + `src/quant/` + MCP Client | In `guarded_approval`, verifies leads deterministically with no raw web browsing. In `direct_llm`, receives explicit autonomous execution prompt & mode badge (still isolated from broker token). |
 | **FastMCP Broker Proxy** | `FastMCP` (`create_proxy` + `TradingPolicyMiddleware`) | Runs in isolated `nordnet-guard` container. Sole holder of `NORDNET_MCP_TOKEN`. Mounts `config/policy.yaml` read-only. Writes append-only `audit.jsonl`. |
 | **Honest Outcome Ledger** | SQLite (`src/quant/ledger.py`) | Records all signals/trades/exclusions tagged by `execution_mode` with modeled Nordnet fees & slippage. |
 | **Notification Adapter (Future)** | `src/gateway/notifications.py` (`NoOpNotifier`) | Placeholder interface for future SIGNL4 webhook / REST v2, `ntfy`, or Telegram alerts. |
 
 ## 4. Daily Two-Window Pipeline (CET — `guarded_approval` & `shadow`)
-1. **17:00 CET — Ingest (`src/quant/`)**: Fetch daily OHLCV bars via OpenBB (`yfinance` / `.OL`) and Oslo Børs NewsWeb RSS into `workspace/runs/YYYY-MM-DD/`.
+1. **17:00 CET — Ingest (`src/quant/`)**: Fetch daily OHLCV bars via standalone `yfinance` (`.OL`, >=400 trading days; compatible with OpenBB v5 `openbb-yfinance` / `obb.yfinance`) and Oslo Børs NewsWeb JSON API (`api3.oslo.oslobors.no/v1/newsreader/list`, with optional RSS fallback) into immutable snapshots under `workspace/runs/YYYY-MM-DD/`.
 2. **17:02 CET — Deterministic Trend & Exit Engine**: Filter `Close > SMA200`, 20-day avg turnover >= 10M NOK, no earnings blackout; check hard exits (`Close < SMA50` or `Close < highest_close - 2.5 * ATR14`). Log rejected/excluded tickers to the Honest Outcome Ledger as `EXCLUDED`.
 3. **17:03 CET — LLM Catalyst Veto (Market Scout)**: Emit `CatalystVerdict` JSON; log `VETO` / `MANUAL_REVIEW` outcomes to the ledger alongside `CONFIRM`. Append dated note to `workspace/reference/stocks/{TICKER}.md`.
 4. **17:05 CET — Sizing, Ledger Staging & Approval Charts**: Inverse-volatility sizing capped by `max_position_pct` and `max_order_nok`, SHA-256 idempotency key, `mplfinance` PNGs in `workspace/runs/YYYY-MM-DD/charts/`.

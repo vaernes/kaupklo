@@ -11,10 +11,10 @@ Execute one phase at a time. Confirm tests pass (`pytest -q`) before moving forw
 - [ ] Wire `docker-compose.yml` to a local mock or `open-paper-trading-mcp` server for paper testing.
 
 ## Phase 2 — Deterministic Quant Engine, Charts & Honest Outcome Ledger
-- [ ] Add OpenBB SDK + Oslo Børs NewsWeb RSS ingestion (`src/quant/ingest.py`) saving immutable daily snapshots under `workspace/runs/YYYY-MM-DD/`.
-- [ ] Wire `src/quant/ledger.py` into every pipeline stage so `EXCLUDED`, `VETOED`, `SHADOW`, `OPEN`, `CLOSED`, and `DENIED` rows are all captured with modeled Nordnet fees, slippage, and SHA-256 input provenance hashes.
-- [ ] Add CSV/JSON ledger export tests verifying `gross_r`, `cost_r`, `net_r`, and `mode` breakdowns match hand calculations.
-- [ ] Verify `src/quant/render_approval_chart.py` on synthetic OHLCV series.
+- [x] Add standalone `yfinance` + Oslo Børs NewsWeb JSON API (with optional RSS fallback) ingestion (`src/quant/ingest.py`) saving immutable daily snapshots under `workspace/runs/YYYY-MM-DD/`.
+- [x] Wire `src/quant/ledger.py` into every pipeline stage so `EXCLUDED`, `VETOED`, `SHADOW`, `OPEN`, `CLOSED`, and `DENIED` rows are all captured with modeled Nordnet fees, slippage, and SHA-256 input provenance hashes.
+- [x] Add CSV/JSON ledger export tests verifying `gross_r`, `cost_r`, `net_r`, and `mode` breakdowns match hand calculations.
+- [x] Verify `src/quant/render_approval_chart.py` on synthetic OHLCV series.
 
 ## Phase 3 — OpenAI-Compatible Dual Agents & ICM Workspace
 - [ ] Implement Market Scout (`src/gateway/agents/scout.py`) returning `CatalystVerdict` and atomically writing `LeadItem` JSONs to `workspace/leads/inbox/`.
