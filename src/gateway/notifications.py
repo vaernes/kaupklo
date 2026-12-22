@@ -12,7 +12,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
-
 Severity = Literal["info", "action_required", "warning", "critical"]
 
 

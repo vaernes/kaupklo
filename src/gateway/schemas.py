@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -29,7 +29,7 @@ class LeadItem(BaseModel):
     """Atomic JSON record written by Market Scout to workspace/leads/inbox/."""
 
     lead_id: str
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     ticker: str
     direction: Literal["BUY", "WATCH"]
     quant_score: float

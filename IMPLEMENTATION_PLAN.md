@@ -17,14 +17,19 @@ Execute one phase at a time. Confirm tests pass (`pytest -q`) before moving forw
 - [x] Verify `src/quant/render_approval_chart.py` on synthetic OHLCV series.
 
 ## Phase 3 — OpenAI-Compatible Dual Agents & ICM Workspace
-- [ ] Implement Market Scout (`src/gateway/agents/scout.py`) returning `CatalystVerdict` and atomically writing `LeadItem` JSONs to `workspace/leads/inbox/`.
-- [ ] Implement append-only dossier updater (`src/gateway/icm.py`) preserving human-owned sections and capping the event log at 15 entries.
-- [ ] Implement Trade Manager (`src/gateway/agents/trader.py`) supporting both `guarded_approval` (re-verifies quant rules, no web browsing) and opt-in `direct_llm` (autonomous proposals tagged `direct_llm` in ledger & audit log).
-- [ ] Verify hot-swapping between two OpenAI-compatible providers via `config/providers.yaml`.
+- [x] Implement Market Scout (`src/gateway/agents/scout.py`) returning `CatalystVerdict` and atomically writing `LeadItem` JSONs to `workspace/leads/inbox/`.
+- [x] Implement append-only dossier updater (`src/gateway/icm.py`) preserving human-owned sections and capping the event log at 15 entries.
+- [x] Implement Trade Manager (`src/gateway/agents/trader.py`) supporting both `guarded_approval` (re-verifies quant rules, no web browsing) and opt-in `direct_llm` (autonomous proposals tagged `direct_llm` in ledger & audit log).
+- [x] Verify hot-swapping between two OpenAI-compatible providers via `config/providers.yaml`.
 
 ## Phase 4 — Trading Gateway Daemon & Web Control UI
 - [ ] Expand `src/gateway/app.py` with `APScheduler` heartbeats (17:00 CET scan, 09:05 CET pricing) and WebSocket streaming.
 - [ ] Build the localhost Web Control UI (NiceGUI or React + Vite + TradingView Lightweight Charts), including the **Honest Outcome Ledger** tab with `execution_mode` filter and explicit `DIRECT LLM` warning badge when active.
+
+## Phase 4B — Cross-Platform Desktop App & First-Run Setup Wizard (No Docker / No Python Required)
+- [ ] Bundle an embedded Python runtime + native desktop wrapper (e.g., Tauri or PyInstaller + NiceGUI native WebView) producing double-click installers (`.msi`/`.exe`, `.dmg`, `.AppImage`) requiring zero Docker or Python knowledge.
+- [ ] Run `kaupklo-guard` and `kaupklo-gateway` as two isolated local OS sidecar processes communicating over `127.0.0.1`, storing LLM API keys and broker tokens in the OS Keyring (macOS Keychain / Windows Credential Manager / Linux Secret Service) instead of plaintext `.env` files.
+- [ ] Add a first-run GUI Setup Wizard for provider selection, API keys, paper/shadow onboarding, and `policy.yaml` limits while keeping Docker Compose as an optional 24/7 headless server deployment path.
 
 ## Phase 5 — Shadow Mode & Nordnet MCP Beta Cutover
 - [ ] Run at least 20 trading days in `shadow` mode (or paper-trading MCP) and inspect the Honest Outcome Ledger after modeled Nordnet Mini/Normal fees and slippage before enabling live orders.

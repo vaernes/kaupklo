@@ -26,6 +26,8 @@ Build **Kaupklo**, a self-hosted, 24/7 stock monitoring and trading workbench in
 | **Honest Outcome Ledger** | SQLite (`src/quant/ledger.py`) | Records all signals/trades/exclusions tagged by `execution_mode` with modeled Nordnet fees & slippage. |
 | **Notification Adapter (Future)** | `src/gateway/notifications.py` (`NoOpNotifier`) | Placeholder interface for future SIGNL4 webhook / REST v2, `ntfy`, or Telegram alerts. |
 
+> **Deployment Modes:** `nordnet-guard` and `kaupklo-gateway` run either as isolated Docker containers (default 24/7 headless server mode) or as two bundled local OS sidecar processes backed by OS Keyring secret storage (Phase 4B desktop mode for Windows, macOS, and Linux — zero Docker or Python required).
+
 ## 4. Daily Two-Window Pipeline (CET — `guarded_approval` & `shadow`)
 1. **17:00 CET — Ingest (`src/quant/`)**: Fetch daily OHLCV bars via standalone `yfinance` (`.OL`, >=400 trading days; compatible with OpenBB v5 `openbb-yfinance` / `obb.yfinance`) and Oslo Børs NewsWeb JSON API (`api3.oslo.oslobors.no/v1/newsreader/list`, with optional RSS fallback) into immutable snapshots under `workspace/runs/YYYY-MM-DD/`.
 2. **17:02 CET — Deterministic Trend & Exit Engine**: Filter `Close > SMA200`, 20-day avg turnover >= 10M NOK, no earnings blackout; check hard exits (`Close < SMA50` or `Close < highest_close - 2.5 * ATR14`). Log rejected/excluded tickers to the Honest Outcome Ledger as `EXCLUDED`.
