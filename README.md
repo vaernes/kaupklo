@@ -11,6 +11,21 @@
 
 **Kaupklo** (`0.3.0-beta.1`) is a self-hosted, model-agnostic stock market monitoring and trading workbench for Oslo Børs (`.OL`) via Nordnet MCP. It pairs deterministic quantitative rules and fail-closed broker policy enforcement with plain-text **ICM (Interpretable Context Methodology)** memory and an **Honest Outcome Ledger**.
 
+![Kaupklo Control UI — Honest Outcome Ledger & Nordnet Fee Models](docs/screenshots/honest-outcome-ledger.png)
+
+<details>
+<summary><strong>More screenshots</strong> (Setup Wizard, Lead Inbox, Order Gate, Heartbeats &amp; Providers)</summary>
+
+| Setup Wizard (`/ui/setup`) | Lead Inbox |
+|---|---|
+| ![Setup Wizard](docs/screenshots/setup-wizard.png) | ![Lead Inbox](docs/screenshots/lead-inbox.png) |
+
+| Order Gate &amp; Audit Log | Heartbeats &amp; Providers |
+|---|---|
+| ![Order Gate](docs/screenshots/order-gate.png) | ![Heartbeats and Providers](docs/screenshots/heartbeats-providers.png) |
+
+</details>
+
 ## Key Capabilities
 
 - **Fail-Closed `FastMCP` Broker Proxy (`src/proxy/`):** Sole process holding `NORDNET_MCP_TOKEN`. Enforces default-deny tool filtering, allowlist, `LIMIT`-only orders, per-order/daily caps, ±2% live quote price band, `audit.jsonl` idempotency-key deduplication, configurable `broker_schema` aliases for Nordnet MCP, and an instant `KILL_SWITCH`.
