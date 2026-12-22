@@ -52,3 +52,4 @@
 ## Post-Beta Ideas (Optional)
 - [ ] Package native signed installers (`.msi`/`.exe`, `.dmg`, `.AppImage`) around the PyInstaller desktop bundles.
 - [ ] Add an interactive TradingView Lightweight Charts view alongside the static `mplfinance` approval PNGs.
+- [ ] Layer an optional hybrid/vector RAG semantic reranker (OpenAI-compatible `/v1/embeddings`) on top of the SQLite FTS5 `market_knowledge.sqlite` archive.

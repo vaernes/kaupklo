@@ -25,6 +25,7 @@ from src.gateway.icm import (
     sanitize_ticker,
 )
 from src.gateway.notifications import AlertEvent
+from src.quant.knowledge import load_retention_policy
 from src.quant.ledger import (
     NORDNET_FEE_METADATA,
     compare_fee_models,
@@ -720,6 +721,12 @@ def _build_control_ui_page() -> None:
                 ui.label(f"Exchanges: {ex_cnt} active · News Sources: {ns_enabled} enabled").classes(
                     "text-xs text-zinc-400"
                 )
+                if state.knowledge is not None:
+                    k_stats = state.knowledge.stats()
+                    ui.label(
+                        f"Knowledge Archive: {k_stats['total_docs']} docs · "
+                        f"{k_stats['total_market_snapshots']} snapshots ({k_stats['db_size_kb']} KB)"
+                    ).classes("text-xs text-zinc-400")
 
             with ui.card().classes("kk-card w-full p-3 gap-1"):
                 ui.label(
@@ -958,8 +965,21 @@ def _build_control_ui_page() -> None:
                         model_override=chosen_model,
                     )
                     ctx_blob = "\n\n".join(f"### {k}\n{v}" for k, v in icm_context.items())
+                    knowledge_blob = (
+                        state.knowledge.build_llm_context_block(
+                            query=text,
+                            ticker=chosen_ticker,
+                        )
+                        if state.knowledge is not None
+                        else ""
+                    )
+                    full_prompt = (
+                        f"{ctx_blob}\n\n{knowledge_blob}\n\n{text}"
+                        if knowledge_blob
+                        else f"{ctx_blob}\n\n{text}"
+                    )
                     agent = Agent(model, tools=())
-                    async with agent.run_stream(f"{ctx_blob}\n\n{text}") as result:
+                    async with agent.run_stream(full_prompt) as result:
                         async for delta in result.stream_text(delta=True):
                             chunks.append(delta)
                             assistant_entry["content"] = "".join(chunks)
@@ -1746,6 +1766,90 @@ def _build_control_ui_page() -> None:
                         ui.button("Test Source", icon="bolt", color="secondary", on_click=_test_news_source).props(
                             "outline"
                         )
+
+            if state.knowledge is not None:
+                ui.label("Market Knowledge Archive (SQLite FTS5) & Retention").classes(
+                    "text-xs font-semibold uppercase tracking-wider text-zinc-400 mt-2"
+                )
+                with ui.card().classes("kk-card w-full p-4 gap-3"):
+                    ret_path = ns_reg.config_path if ns_reg is not None else None
+                    k_stats_lbl = ui.label("").classes("text-xs text-zinc-300")
+                    with ui.row().classes("w-full gap-3 items-end flex-wrap"):
+                        k_query_in = ui.input(
+                            label="Search filings, news & manual research",
+                            placeholder="e.g. buyback OR dilution OR guidance",
+                        ).props("outlined dense").classes("flex-1 min-w-64")
+                        k_ticker_in = ui.input(
+                            label="Ticker filter (optional)",
+                            placeholder="EQNR",
+                        ).props("outlined dense").classes("w-40")
+
+                        def _run_k_search() -> None:
+                            if state.knowledge is None:
+                                return
+                            pol_r = load_retention_policy(ret_path)
+                            st = state.knowledge.stats(pol_r)
+                            k_stats_lbl.set_text(
+                                f"Archive: {st['total_docs']} docs · {st['total_market_snapshots']} snapshots "
+                                f"({st['db_size_kb']} KB) | Retention: News {pol_r.news_articles_days}d · "
+                                f"Filings {pol_r.official_filings_days}d · Snapshots {pol_r.market_snapshots_days}d · "
+                                f"Parquet cache {pol_r.ohlcv_run_snapshots_days}d (Manual research & Ledger never pruned)"
+                            )
+                            found = state.knowledge.search(
+                                query=k_query_in.value or "",
+                                ticker=k_ticker_in.value or None,
+                                limit=25,
+                            )
+                            k_table.rows = [
+                                {
+                                    "id": str(d["id"]),
+                                    "date": str(d.get("published_at") or "")[:10],
+                                    "ticker": str(d.get("ticker") or ""),
+                                    "type": str(d.get("doc_type") or ""),
+                                    "source": str(d.get("source") or ""),
+                                    "title": str(d.get("title") or "")[:120],
+                                }
+                                for d in found
+                            ]
+                            k_table.update()
+
+                        def _run_k_prune() -> None:
+                            if state.knowledge is None:
+                                return
+                            idx_n = state.knowledge.index_manual_research(
+                                state.workspace_dir, exchanges=state.exchanges
+                            )
+                            pol_r = load_retention_policy(ret_path)
+                            pruned = state.knowledge.prune(
+                                pol_r, workspace_dir=state.workspace_dir
+                            )
+                            _run_k_search()
+                            _refresh_inspector()
+                            ui.notify(
+                                f"Indexed {idx_n} manual notes · Pruned {sum(pruned.values())} expired items",
+                                color="positive",
+                            )
+
+                        ui.button("Search", icon="search", color="primary", on_click=_run_k_search).props(
+                            "unelevated dense"
+                        )
+                        ui.button(
+                            "Reindex & Prune Now", icon="cleaning_services", on_click=_run_k_prune
+                        ).props("outline dense color=grey-4")
+
+                    k_table = ui.table(
+                        columns=[
+                            {"name": "date", "label": "Date", "field": "date", "align": "left"},
+                            {"name": "ticker", "label": "Ticker", "field": "ticker", "align": "left"},
+                            {"name": "type", "label": "Type", "field": "type", "align": "left"},
+                            {"name": "source", "label": "Source", "field": "source", "align": "left"},
+                            {"name": "title", "label": "Title", "field": "title", "align": "left"},
+                        ],
+                        rows=[],
+                        row_key="id",
+                        pagination=8,
+                    ).classes("w-full")
+                    _run_k_search()
 
         # =====================================================================
         # VIEW 7: AUTOMATIONS & AI PROVIDERS

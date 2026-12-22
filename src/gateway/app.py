@@ -45,6 +45,7 @@ from src.gateway.notifications import (
 from src.gateway.scheduler import HeartbeatManager
 from src.gateway.ui import mount_control_ui
 from src.quant.exchanges import ExchangeRegistry
+from src.quant.knowledge import MarketKnowledgeStore, load_retention_policy
 from src.quant.ledger import (
     FeeClass,
     HonestOutcomeLedger,
@@ -145,6 +146,7 @@ class GatewayState:
     secret_store: SecretStore | None = None
     exchanges: ExchangeRegistry | None = None
     news_sources: NewsSourceRegistry | None = None
+    knowledge: MarketKnowledgeStore | None = None
     ui_mounted: bool = False
     chat_handler: ChatStreamHandler | None = None
 
@@ -205,6 +207,7 @@ def _build_default_state(
     secret_store: SecretStore | None = None,
     exchanges_path: Path | None = None,
     news_sources_path: Path | None = None,
+    knowledge_db_path: Path | None = None,
     heartbeats: HeartbeatManager | None = None,
     chat_handler: ChatStreamHandler | None = None,
 ) -> GatewayState:
@@ -219,6 +222,9 @@ def _build_default_state(
     ws = workspace_dir or Path(os.environ.get("WORKSPACE_DIR", "workspace"))
     db = ledger_db_path or Path(
         os.environ.get("LEDGER_DB_PATH", "data/gateway/outcome_ledger.sqlite")
+    )
+    kdb = knowledge_db_path or Path(
+        os.environ.get("KNOWLEDGE_DB_PATH", str(db.parent / "market_knowledge.sqlite"))
     )
     ks = kill_switch_path or Path(os.environ.get("KILL_SWITCH_PATH", "data/proxy/KILL_SWITCH"))
     aud = audit_path or Path(os.environ.get("AUDIT_READONLY_PATH", "data/proxy/audit.jsonl"))
@@ -247,6 +253,7 @@ def _build_default_state(
         secret_store=secret_store,
         exchanges=ExchangeRegistry(ex_path),
         news_sources=NewsSourceRegistry(ns_path),
+        knowledge=MarketKnowledgeStore(kdb),
         chat_handler=chat_handler,
     )
     if heartbeats is None:
@@ -751,6 +758,46 @@ def create_app(
         reg.reload()
         return next(item for item in reg.list_sources() if item["id"] == req.source_id)
 
+    @application.get("/api/knowledge/stats")
+    def knowledge_stats_endpoint() -> dict[str, Any]:
+        store = gw.knowledge
+        if store is None:
+            return {"total_docs": 0, "total_market_snapshots": 0}
+        ret_path = gw.news_sources.config_path if gw.news_sources is not None else None
+        return store.stats(load_retention_policy(ret_path))
+
+    @application.get("/api/knowledge/search")
+    def knowledge_search_endpoint(
+        q: str = "",
+        ticker: str | None = None,
+        doc_type: str | None = None,
+        since_date: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        store = gw.knowledge
+        if store is None:
+            return {"docs": [], "snapshot": None}
+        docs = store.search(
+            query=q,
+            ticker=ticker,
+            doc_type=doc_type,
+            since_date=since_date,
+            limit=max(1, min(100, limit)),
+        )
+        snap = store.latest_market_snapshot(ticker) if ticker and ticker.strip() else None
+        return {"docs": docs, "snapshot": snap}
+
+    @application.post("/api/knowledge/prune")
+    def knowledge_prune_endpoint() -> dict[str, Any]:
+        store = gw.knowledge
+        if store is None:
+            return {"indexed_manual": 0, "pruned": {}}
+        indexed = store.index_manual_research(gw.workspace_dir, exchanges=gw.exchanges)
+        ret_path = gw.news_sources.config_path if gw.news_sources is not None else None
+        policy = load_retention_policy(ret_path)
+        pruned = store.prune(policy, workspace_dir=gw.workspace_dir)
+        return {"indexed_manual": indexed, "pruned": pruned, "stats": store.stats(policy)}
+
     @application.websocket("/ws/console")
     async def agent_console_ws(websocket: WebSocket) -> None:
         await websocket.accept()
@@ -820,8 +867,21 @@ def create_app(
                         ctx_blob = "\n\n".join(
                             f"### {k}\n{v}" for k, v in icm_context.items()
                         )
+                        knowledge_blob = (
+                            gw.knowledge.build_llm_context_block(
+                                query=msg.prompt,
+                                ticker=msg.ticker,
+                            )
+                            if gw.knowledge is not None
+                            else ""
+                        )
+                        full_input = (
+                            f"{ctx_blob}\n\n{knowledge_blob}\n\n{msg.prompt}"
+                            if knowledge_blob
+                            else f"{ctx_blob}\n\n{msg.prompt}"
+                        )
                         agent = Agent(model, tools=())
-                        async with agent.run_stream(f"{ctx_blob}\n\n{msg.prompt}") as result:
+                        async with agent.run_stream(full_input) as result:
                             async for delta in result.stream_text(delta=True):
                                 chunks.append(delta)
                                 await websocket.send_json({"type": "delta", "content": delta})

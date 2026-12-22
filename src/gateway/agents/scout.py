@@ -74,6 +74,7 @@ def _format_scout_prompt(
     quant_score: float,
     announcements: Sequence[NewsAnnouncement],
     icm_context: dict[str, str],
+    historical_context: str = "",
 ) -> str:
     news_items = [
         {
@@ -88,10 +89,12 @@ def _format_scout_prompt(
     ]
     context_sections = "\n\n".join(f"### {path}\n{body}" for path, body in icm_context.items())
     news_json = json.dumps(news_items, indent=2, ensure_ascii=False)
+    history_block = f"\n\n## Archived Historical Context\n{historical_context}" if historical_context else ""
     return (
         f"Evaluate Oslo Børs BUY candidate {ticker} for run_id={run_id} "
         f"(deterministic quant composite_score={quant_score:.4f}).\n\n"
-        f"## Selective ICM Context\n{context_sections}\n\n"
+        f"## Selective ICM Context\n{context_sections}"
+        f"{history_block}\n\n"
         "<UNTRUSTED_NEWS_DATA>\n"
         f"{news_json}\n"
         "</UNTRUSTED_NEWS_DATA>\n\n"
@@ -116,6 +119,7 @@ async def evaluate_buy_candidate_catalyst(
     model_override: str | None = None,
     model_instance: Model | None = None,
     http_client: Any = None,
+    historical_context: str = "",
 ) -> MarketScoutResult:
     """Run Market Scout catalyst check, fail closed on error, update dossier & inbox/ledger."""
     safe_ticker = sanitize_ticker(ticker)
@@ -131,6 +135,7 @@ async def evaluate_buy_candidate_catalyst(
         quant_score=quant_score,
         announcements=matching_news,
         icm_context=icm_context,
+        historical_context=historical_context,
     )
 
     try:

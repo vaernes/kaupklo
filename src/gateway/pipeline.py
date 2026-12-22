@@ -29,6 +29,7 @@ from src.quant.ingest import (
     hydrate_newsweb_bodies,
     ingest_daily_snapshot,
 )
+from src.quant.knowledge import load_retention_policy
 from src.quant.trend_engine import (
     HoldingPosition,
     MandatoryExitSignal,
@@ -301,10 +302,30 @@ async def run_eod_scan_job(
                 raw_news["count"] = len(announcements)
                 atomic_write_json(news_path, raw_news)
 
+    # Persist collected OHLCV snapshots, filings/news, and manual research into FTS5 knowledge archive.
+    if state.knowledge is not None:
+        state.knowledge.upsert_market_snapshots(
+            target_run,
+            frames,
+            exchanges=state.exchanges,
+            ticker_hashes=ticker_hashes,
+        )
+        state.knowledge.upsert_announcements(announcements, exchanges=state.exchanges)
+        state.knowledge.index_manual_research(state.workspace_dir, exchanges=state.exchanges)
+
     confirmed_leads = 0
     vetoed_leads = 0
     charts_rendered = 0
     for candidate in quant_res.ranked_buys:
+        hist_ctx = (
+            state.knowledge.build_llm_context_block(
+                query="dilution emisjon profit warning guidance dividend earnings",
+                ticker=candidate.ticker,
+                max_docs=5,
+            )
+            if state.knowledge is not None
+            else ""
+        )
         scout_res = await evaluate_buy_candidate_catalyst(
             run_id=target_run,
             ticker=candidate.ticker,
@@ -315,6 +336,7 @@ async def run_eod_scan_job(
             router=state.router,
             execution_mode=mode,  # type: ignore[arg-type]
             model_instance=scout_model,
+            historical_context=hist_ctx,
         )
         if scout_res.passed_gate:
             confirmed_leads += 1
@@ -364,6 +386,21 @@ async def run_eod_scan_job(
             )
         )
 
+    # Enforce configured retention & pruning rules on archive and old run caches.
+    pruned_counts: dict[str, int] = {}
+    if state.knowledge is not None:
+        ret_cfg_path = state.news_sources.config_path if state.news_sources is not None else None
+        ret_policy = load_retention_policy(ret_cfg_path)
+        try:
+            ref_dt = date.fromisoformat(target_run[:10])
+        except ValueError:
+            ref_dt = date.today()
+        pruned_counts = state.knowledge.prune(
+            ret_policy,
+            workspace_dir=state.workspace_dir,
+            reference_date=ref_dt,
+        )
+
     return {
         "run_id": target_run,
         "execution_mode": mode,
@@ -373,6 +410,7 @@ async def run_eod_scan_job(
         "mandatory_exits": len(quant_res.mandatory_exits),
         "excluded": len(quant_res.excluded),
         "charts_rendered": charts_rendered,
+        "pruned": pruned_counts,
     }
 
 

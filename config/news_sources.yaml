@@ -3,6 +3,16 @@
 # Authenticated financial news APIs read their API key ONLY from OS Keyring / env vars
 # (never store secrets in this file, workspace/, or LLM prompts).
 
+# Storage & retention rules for the SQLite FTS5 Market Knowledge Archive and run snapshots.
+# Note: outcome_ledger.sqlite, audit.jsonl, and workspace/reference/research/ are NEVER pruned.
+retention:
+  news_articles_days: 90         # Keep Finnhub / Alpha Vantage / Marketaux / RSS news for 90 days
+  official_filings_days: 365     # Keep NewsWeb / SEC EDGAR filings for 1 full 4-quarter cycle
+  market_snapshots_days: 365     # Keep daily ticker OHLCV/indicator summary rows for 365 days
+  ohlcv_run_snapshots_days: 30   # Prune duplicate per-run ohlcv/*.parquet caches older than 30 days
+  run_artifacts_days: 180        # Prune old runs/YYYY-MM-DD/ folders older than 180 days (keeps newest)
+  max_docs_per_ticker: 500       # Hard cap per ticker (manual research notes exempt)
+
 sources:
   # --- Official Exchange Filings (free, structured) ---
   oslobors_newsweb:
