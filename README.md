@@ -13,18 +13,46 @@
 
 ![Kaupklo Control UI — Honest Outcome Ledger & Nordnet Fee Models](docs/screenshots/honest-outcome-ledger.png)
 
-<details>
-<summary><strong>More screenshots</strong> (Setup Wizard, Lead Inbox, Order Gate, Heartbeats &amp; Providers)</summary>
+### Screenshot Gallery
 
-| Setup Wizard (`/ui/setup`) | Lead Inbox |
-|---|---|
-| ![Setup Wizard](docs/screenshots/setup-wizard.png) | ![Lead Inbox](docs/screenshots/lead-inbox.png) |
-
-| Order Gate &amp; Audit Log | Heartbeats &amp; Providers |
-|---|---|
-| ![Order Gate](docs/screenshots/order-gate.png) | ![Heartbeats and Providers](docs/screenshots/heartbeats-providers.png) |
-
-</details>
+<table>
+  <tr>
+    <td align="center" width="320">
+      <a href="docs/screenshots/honest-outcome-ledger.png"><img src="docs/screenshots/honest-outcome-ledger.png" alt="Honest Outcome Ledger" width="300" /></a><br />
+      <sub><strong>Honest Outcome Ledger</strong><br />Nordnet fee tiers &amp; mode comparison</sub>
+    </td>
+    <td align="center" width="320">
+      <a href="docs/screenshots/setup-wizard.png"><img src="docs/screenshots/setup-wizard.png" alt="First-Run Setup Wizard" width="300" /></a><br />
+      <sub><strong>Setup Wizard</strong><br />3-step onboarding &amp; fee preview</sub>
+    </td>
+    <td align="center" width="320">
+      <a href="docs/screenshots/agent-console.png"><img src="docs/screenshots/agent-console.png" alt="Agent Console" width="300" /></a><br />
+      <sub><strong>Agent Console</strong><br />Streaming OpenAI-compatible chat</sub>
+    </td>
+    <td align="center" width="320">
+      <a href="docs/screenshots/lead-inbox.png"><img src="docs/screenshots/lead-inbox.png" alt="Lead Inbox" width="300" /></a><br />
+      <sub><strong>Lead Inbox</strong><br />Promote/Dismiss &amp; NewsWeb links</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="320">
+      <a href="docs/screenshots/chart-dossier.png"><img src="docs/screenshots/chart-dossier.png" alt="Chart and Dossier" width="300" /></a><br />
+      <sub><strong>Chart &amp; Dossier</strong><br />Stock memory &amp; approval charts</sub>
+    </td>
+    <td align="center" width="320">
+      <a href="docs/screenshots/order-gate.png"><img src="docs/screenshots/order-gate.png" alt="Order Gate" width="300" /></a><br />
+      <sub><strong>Order Gate</strong><br />Staged orders &amp; proxy audit log</sub>
+    </td>
+    <td align="center" width="320">
+      <a href="docs/screenshots/kill-switch-dialog.png"><img src="docs/screenshots/kill-switch-dialog.png" alt="Kill Switch Confirmation" width="300" /></a><br />
+      <sub><strong>Kill Switch</strong><br />1-click stop, confirmed release</sub>
+    </td>
+    <td align="center" width="320">
+      <a href="docs/screenshots/heartbeats-providers.png"><img src="docs/screenshots/heartbeats-providers.png" alt="Heartbeats and Providers" width="300" /></a><br />
+      <sub><strong>Heartbeats &amp; Providers</strong><br />Scheduled scans &amp; API status</sub>
+    </td>
+  </tr>
+</table>
 
 ## Key Capabilities
 
