@@ -9,7 +9,7 @@
 [![LLM](https://img.shields.io/badge/LLM-OpenAI--Compatible-6f42c1)](config/providers.yaml)
 [![Code Style: Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
-**Kaupklo** (`0.3.0-beta.2`) is a self-hosted, model-agnostic stock market monitoring and trading workbench for **Nordic, US, and European exchanges** via Nordnet MCP. It pairs deterministic quantitative rules and fail-closed broker policy enforcement with plain-text **ICM (Interpretable Context Methodology)** memory and an **Honest Outcome Ledger**.
+**Kaupklo** (`0.3.0-beta.2`) — from Old Norse/Norwegian ***kaup*** (*trade, deal, marketplace*) + ***klo*** (*claw*), a Nordic nod to OpenClaw & TradeClaw — is a self-hosted, model-agnostic stock market monitoring and trading workbench for **Nordic, US, and European exchanges** via Nordnet MCP. It pairs deterministic quantitative rules and fail-closed broker policy enforcement with plain-text **ICM (Interpretable Context Methodology)** memory and an **Honest Outcome Ledger**.
 
 ![Kaupklo Control UI — Honest Outcome Ledger & Nordnet Fee Models](docs/screenshots/honest-outcome-ledger.png)
 
