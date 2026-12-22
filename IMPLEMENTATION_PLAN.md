@@ -3,12 +3,12 @@
 Execute one phase at a time. Confirm tests pass (`pytest -q`) before moving forward.
 
 ## Phase 1 — Fail-Closed FastMCP Proxy & Execution Modes
-- [ ] Complete `src/proxy/nordnet_guard.py` with live quote price-band check (±2% vs upstream `get_quote` in `guarded_approval`) and idempotency-key deduplication in `audit.jsonl`.
-- [ ] Expand `tests/test_policy_engine.py` to test full FastMCP middleware integration across all three modes:
+- [x] Complete `src/proxy/nordnet_guard.py` with live quote price-band check (±2% vs upstream `get_quote` in `guarded_approval`) and idempotency-key deduplication in `audit.jsonl`.
+- [x] Expand `tests/test_policy_engine.py` / `tests/test_proxy_integration.py` to test full FastMCP middleware integration across all three modes:
   - `shadow`: order tools return `SHADOW_BLOCK`; read-only tools work.
   - `guarded_approval`: enforces allowlist, `LIMIT`-only, `max_order_nok`, daily order cap, and `KILL_SWITCH`.
   - `direct_llm`: fails closed without `confirm_opt_in: true`; when opted in, bypasses allowlist/`LIMIT`-only/standard caps while honoring `KILL_SWITCH`, `audit.jsonl`, and any optional `direct_llm` outer ceilings.
-- [ ] Wire `docker-compose.yml` to a local mock or `open-paper-trading-mcp` server for paper testing.
+- [x] Wire `docker-compose.yml` to a local mock or `open-paper-trading-mcp` server for paper testing.
 
 ## Phase 2 — Deterministic Quant Engine, Charts & Honest Outcome Ledger
 - [x] Add standalone `yfinance` + Oslo Børs NewsWeb JSON API (with optional RSS fallback) ingestion (`src/quant/ingest.py`) saving immutable daily snapshots under `workspace/runs/YYYY-MM-DD/`.

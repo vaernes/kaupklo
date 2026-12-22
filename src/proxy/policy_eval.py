@@ -43,6 +43,7 @@ class PolicyEvaluator:
         self.allowed_order_types = {str(o).upper() for o in policy.get("allowed_order_types", ["LIMIT"])}
         self.max_order_nok = Decimal(str(policy["max_order_nok"]))
         self.max_orders_per_day = int(policy["max_orders_per_day"])
+        self.max_price_deviation_pct = Decimal(str(policy.get("max_price_deviation_pct", "2.0")))
 
         direct_cfg = policy.get("direct_llm") or {}
         self.direct_confirmed = bool(direct_cfg.get("confirm_opt_in", False))
@@ -59,6 +60,21 @@ class PolicyEvaluator:
             else None
         )
 
+    def check_price_band(
+        self,
+        order_price: Decimal,
+        reference_price: Decimal | None,
+    ) -> tuple[bool, str]:
+        if reference_price is None or not reference_price.is_finite() or reference_price <= 0:
+            return False, "quote_unavailable"
+        deviation_pct = (abs(order_price - reference_price) / reference_price) * Decimal(100)
+        if deviation_pct > self.max_price_deviation_pct:
+            return (
+                False,
+                f"price_band_exceeded:{deviation_pct:.2f}%>{self.max_price_deviation_pct}%",
+            )
+        return True, "within_price_band"
+
     def evaluate(
         self,
         tool_name: str,
@@ -66,6 +82,9 @@ class PolicyEvaluator:
         *,
         kill_switch_active: bool | None = None,
         orders_today: int = 0,
+        reference_price: Decimal | None = None,
+        enforce_price_band: bool = False,
+        seen_idempotency_keys: set[str] | frozenset[str] | None = None,
     ) -> PolicyDecision:
         mode = self.execution_mode
         if tool_name not in self.allowed_tools:
@@ -81,12 +100,24 @@ class PolicyEvaluator:
         if mode == "shadow":
             return PolicyDecision(False, "SHADOW_BLOCK", "shadow_mode_blocks_orders", mode)
 
+        if mode == "direct_llm" and not self.direct_confirmed:
+            return PolicyDecision(False, "DENY", "direct_llm_not_confirmed", mode)
+
+        raw_key = args.get("idempotency_key")
+        if raw_key is not None:
+            key = str(raw_key).strip()
+            if key and seen_idempotency_keys and key in seen_idempotency_keys:
+                return PolicyDecision(False, "DENY", f"duplicate_idempotency_key:{key}", mode)
+
         if mode == "direct_llm":
-            if not self.direct_confirmed:
-                return PolicyDecision(False, "DENY", "direct_llm_not_confirmed", mode)
             return self._evaluate_direct(args, orders_today)
 
-        return self._evaluate_guarded(args, orders_today)
+        return self._evaluate_guarded(
+            args,
+            orders_today,
+            reference_price=reference_price,
+            enforce_price_band=enforce_price_band,
+        )
 
     def _parse_order_fields(
         self,
@@ -103,7 +134,14 @@ class PolicyEvaluator:
             return None
         return order_type, ticker, qty, price
 
-    def _evaluate_guarded(self, args: dict, orders_today: int) -> PolicyDecision:
+    def _evaluate_guarded(
+        self,
+        args: dict,
+        orders_today: int,
+        *,
+        reference_price: Decimal | None = None,
+        enforce_price_band: bool = False,
+    ) -> PolicyDecision:
         mode = self.execution_mode
         if orders_today >= self.max_orders_per_day:
             return PolicyDecision(False, "DENY", "daily_order_limit_reached", mode)
@@ -124,6 +162,11 @@ class PolicyEvaluator:
         notional = qty * price
         if notional > self.max_order_nok:
             return PolicyDecision(False, "DENY", f"exceeds_max_order_nok:{notional}", mode)
+
+        if enforce_price_band or reference_price is not None:
+            ok, band_reason = self.check_price_band(price, reference_price)
+            if not ok:
+                return PolicyDecision(False, "DENY", band_reason, mode)
 
         return PolicyDecision(True, "FORWARD_ORDER", "passed_guarded_policy", mode)
 

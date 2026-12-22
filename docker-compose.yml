@@ -1,4 +1,18 @@
 services:
+  # Local paper-trading mock MCP server for safe end-to-end testing (zero real credentials)
+  paper-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile.proxy
+    container_name: kaupklo-paper-mcp
+    restart: unless-stopped
+    command: ["python", "-m", "src.proxy.mock_broker_mcp"]
+    environment:
+      - PAPER_MCP_HOST=0.0.0.0
+      - PAPER_MCP_PORT=8002
+    networks:
+      - broker_internal
+
   # Isolated FastMCP Broker Proxy — ONLY container holding Nordnet MCP credentials
   nordnet-guard:
     build:
@@ -6,11 +20,13 @@ services:
       dockerfile: Dockerfile.proxy
     container_name: kaupklo-nordnet-guard
     restart: unless-stopped
+    depends_on:
+      - paper-mcp
     environment:
       - POLICY_PATH=/config/policy.yaml
       - AUDIT_PATH=/data/audit.jsonl
-      - NORDNET_MCP_URL=${NORDNET_MCP_URL}
-      - NORDNET_MCP_TOKEN=${NORDNET_MCP_TOKEN}
+      - NORDNET_MCP_URL=${NORDNET_MCP_URL:-http://paper-mcp:8002/mcp}
+      - NORDNET_MCP_TOKEN=${NORDNET_MCP_TOKEN:-local-paper-token}
       - PROXY_TRANSPORT=http
       - PROXY_HOST=0.0.0.0
       - PROXY_PORT=8001

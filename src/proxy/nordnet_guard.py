@@ -9,8 +9,11 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from datetime import datetime, timezone
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import Any
 
 import yaml
 from fastmcp.client.transports import StreamableHttpTransport
@@ -21,45 +24,142 @@ from fastmcp.server.providers.proxy import ProxyClient
 
 from src.proxy.policy_eval import PolicyEvaluator
 
-POLICY_PATH = Path(os.environ.get("POLICY_PATH", "/config/policy.yaml"))
-AUDIT_PATH = Path(os.environ.get("AUDIT_PATH", "/data/audit.jsonl"))
-UPSTREAM_URL = os.environ["NORDNET_MCP_URL"]
-UPSTREAM_TOKEN = os.environ["NORDNET_MCP_TOKEN"]
+DEFAULT_POLICY_PATH = Path("/config/policy.yaml")
+DEFAULT_AUDIT_PATH = Path("/data/audit.jsonl")
+QuoteFetcher = Callable[[str], Awaitable[Decimal | None]]
+
+
+def _to_positive_decimal(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        dec = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    if not dec.is_finite() or dec <= 0:
+        return None
+    return dec
+
+
+def _extract_price_from_payload(payload: Any) -> Decimal | None:
+    if isinstance(payload, dict):
+        for key in ("price", "last", "last_price", "mid"):
+            if key in payload:
+                dec = _to_positive_decimal(payload[key])
+                if dec is not None:
+                    return dec
+        bid = _to_positive_decimal(payload.get("bid"))
+        ask = _to_positive_decimal(payload.get("ask"))
+        if bid is not None and ask is not None:
+            return (bid + ask) / Decimal(2)
+        return None
+    return _to_positive_decimal(payload)
+
+
+def extract_quote_price(result: Any) -> Decimal | None:
+    """Extract a positive finite Decimal reference price from a FastMCP CallToolResult."""
+    if result is None:
+        return None
+
+    for attr in ("data", "structured_content"):
+        candidate = getattr(result, attr, None)
+        if candidate is not None:
+            price = _extract_price_from_payload(candidate)
+            if price is not None:
+                return price
+
+    for item in getattr(result, "content", None) or []:
+        text = getattr(item, "text", None)
+        if not text:
+            continue
+        try:
+            decoded = json.loads(text)
+        except (ValueError, TypeError):
+            decoded = text
+        price = _extract_price_from_payload(decoded)
+        if price is not None:
+            return price
+
+    return None
+
+
+def _make_proxy_quote_fetcher(backend: ProxyClient) -> QuoteFetcher:
+    async def _fetch_quote(ticker: str) -> Decimal | None:
+        try:
+            async with backend.new() as client:
+                result = await client.call_tool("get_quote", {"ticker": ticker})
+            if getattr(result, "is_error", False):
+                return None
+            return extract_quote_price(result)
+        except Exception:  # noqa: BLE001 - fail closed on any quote lookup error
+            return None
+
+    return _fetch_quote
 
 
 class TradingPolicyMiddleware(Middleware):
-    def __init__(self, policy: dict) -> None:
+    def __init__(
+        self,
+        policy: dict,
+        *,
+        audit_path: Path | None = None,
+        backend: ProxyClient | None = None,
+        quote_fetcher: QuoteFetcher | None = None,
+    ) -> None:
         self.evaluator = PolicyEvaluator(policy)
+        self.audit_path = audit_path or Path(os.environ.get("AUDIT_PATH", str(DEFAULT_AUDIT_PATH)))
         self._lock = asyncio.Lock()
+        self._quote_fetcher: QuoteFetcher | None = quote_fetcher or (
+            _make_proxy_quote_fetcher(backend) if backend is not None else None
+        )
 
-    def _audit(self, decision: str, tool: str, args: dict, reason: str = "") -> None:
-        entry = {
-            "ts": datetime.now(timezone.utc).isoformat(),
+    def _audit(
+        self,
+        decision: str,
+        tool: str,
+        args: dict,
+        reason: str = "",
+        *,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        entry: dict[str, Any] = {
+            "ts": datetime.now(UTC).isoformat(),
             "execution_mode": self.evaluator.execution_mode,
             "decision": decision,
             "tool": tool,
             "args": args,
             "reason": reason,
         }
-        AUDIT_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with AUDIT_PATH.open("a", encoding="utf-8") as fh:
+        raw_key = args.get("idempotency_key")
+        if raw_key is not None and str(raw_key).strip():
+            entry["idempotency_key"] = str(raw_key).strip()
+        if extra:
+            entry.update(extra)
+        self.audit_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.audit_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
-    def _orders_today(self) -> int:
-        if not AUDIT_PATH.exists():
-            return 0
-        today = datetime.now(timezone.utc).date().isoformat()
-        count = 0
-        with AUDIT_PATH.open("r", encoding="utf-8") as fh:
+    def _scan_audit(self) -> tuple[int, set[str]]:
+        if not self.audit_path.exists():
+            return 0, set()
+        today = datetime.now(UTC).date().isoformat()
+        orders_today = 0
+        seen_keys: set[str] = set()
+        with self.audit_path.open("r", encoding="utf-8") as fh:
             for line in fh:
                 if not line.strip():
                     continue
                 row = json.loads(line)
-                if row.get("decision") in {"FORWARD_ORDER", "FORWARD_DIRECT_ORDER"} and row.get(
-                    "ts", ""
-                ).startswith(today):
-                    count += 1
-        return count
+                if row.get("decision") not in {"FORWARD_ORDER", "FORWARD_DIRECT_ORDER"}:
+                    continue
+                if str(row.get("ts", "")).startswith(today):
+                    orders_today += 1
+                key = row.get("idempotency_key")
+                if key is None:
+                    key = (row.get("args") or {}).get("idempotency_key")
+                if key is not None and str(key).strip():
+                    seen_keys.add(str(key).strip())
+        return orders_today, seen_keys
 
     async def on_list_tools(self, context: MiddlewareContext, call_next):
         tools = await call_next(context)
@@ -67,7 +167,12 @@ class TradingPolicyMiddleware(Middleware):
 
     async def on_call_tool(self, context: MiddlewareContext, call_next):
         name = context.message.name
-        args = context.message.arguments or {}
+        args = dict(context.message.arguments or {})
+
+        if name not in self.evaluator.allowed_tools:
+            decision = self.evaluator.evaluate(name, args)
+            self._audit(decision.code, name, args, decision.reason)
+            raise ToolError(f"Blocked by policy [{decision.execution_mode}]: {decision.reason}")
 
         if name in self.evaluator.read_tools:
             decision = self.evaluator.evaluate(name, args)
@@ -75,30 +180,78 @@ class TradingPolicyMiddleware(Middleware):
             return await call_next(context)
 
         async with self._lock:
-            decision = self.evaluator.evaluate(
+            orders_today, seen_keys = self._scan_audit()
+            pre = self.evaluator.evaluate(
                 name,
                 args,
-                orders_today=self._orders_today(),
+                orders_today=orders_today,
+                seen_idempotency_keys=seen_keys,
+                enforce_price_band=False,
             )
-            self._audit(decision.code, name, args, decision.reason)
-            if not decision.allowed:
-                raise ToolError(f"Blocked by policy [{decision.execution_mode}]: {decision.reason}")
+            if not pre.allowed:
+                self._audit(pre.code, name, args, pre.reason)
+                raise ToolError(f"Blocked by policy [{pre.execution_mode}]: {pre.reason}")
 
-            # TODO (Phase 1): In guarded_approval mode, query upstream get_quote via
-            # ProxyClient to enforce max_price_deviation_pct and deduplicate idempotency keys.
+            extra: dict[str, Any] | None = None
+            if self.evaluator.execution_mode == "guarded_approval":
+                ticker = str(args["ticker"]).upper()
+                ref_price = (
+                    await self._quote_fetcher(ticker) if self._quote_fetcher is not None else None
+                )
+                decision = self.evaluator.evaluate(
+                    name,
+                    args,
+                    orders_today=orders_today,
+                    seen_idempotency_keys=seen_keys,
+                    reference_price=ref_price,
+                    enforce_price_band=True,
+                )
+                extra = {"reference_price": str(ref_price) if ref_price is not None else None}
+                if not decision.allowed:
+                    self._audit(decision.code, name, args, decision.reason, extra=extra)
+                    raise ToolError(
+                        f"Blocked by policy [{decision.execution_mode}]: {decision.reason}"
+                    )
+            else:
+                decision = pre
+
+            self._audit(decision.code, name, args, decision.reason, extra=extra)
             return await call_next(context)
 
 
+def create_guarded_proxy(
+    policy: dict,
+    backend: ProxyClient,
+    *,
+    audit_path: Path,
+    quote_fetcher: QuoteFetcher | None = None,
+    name: str = "nordnet-guard",
+):
+    proxy = create_proxy(backend, name=name)
+    proxy.add_middleware(
+        TradingPolicyMiddleware(
+            policy,
+            audit_path=audit_path,
+            backend=backend,
+            quote_fetcher=quote_fetcher,
+        )
+    )
+    return proxy
+
+
 def build_proxy():
-    policy = yaml.safe_load(POLICY_PATH.read_text(encoding="utf-8"))
+    policy_path = Path(os.environ.get("POLICY_PATH", str(DEFAULT_POLICY_PATH)))
+    audit_path = Path(os.environ.get("AUDIT_PATH", str(DEFAULT_AUDIT_PATH)))
+    upstream_url = os.environ["NORDNET_MCP_URL"]
+    upstream_token = os.environ["NORDNET_MCP_TOKEN"]
+
+    policy = yaml.safe_load(policy_path.read_text(encoding="utf-8"))
     transport = StreamableHttpTransport(
-        UPSTREAM_URL,
-        headers={"Authorization": f"Bearer {UPSTREAM_TOKEN}"},
+        upstream_url,
+        headers={"Authorization": f"Bearer {upstream_token}"},
     )
     backend = ProxyClient(transport, forward_incoming_headers=False)
-    proxy = create_proxy(backend, name="nordnet-guard")
-    proxy.add_middleware(TradingPolicyMiddleware(policy))
-    return proxy
+    return create_guarded_proxy(policy, backend, audit_path=audit_path)
 
 
 if __name__ == "__main__":
