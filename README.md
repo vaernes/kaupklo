@@ -12,6 +12,8 @@
 
 **NordClaw** (`1.0.0-beta.5`) — combining **Nord** (rooted in Nordic markets and Nordnet MCP, designed to expand across global broker MCPs) + **Claw** (English for Norwegian *klo*, a direct nod to OpenClaw & TradeClaw) — is a self-hosted, model-agnostic stock market monitoring and trading workbench for **Nordic, US, and European exchanges**. It pairs deterministic quantitative rules and fail-closed broker policy enforcement with plain-text **ICM (Interpretable Context Methodology)** memory, an **SQLite FTS5 Market Knowledge Archive**, and an **Honest Outcome Ledger**.
 
+> **Beta Software — Trading Risk:** NordClaw is experimental software and has not been extensively validated for live trading. It is provided as-is, without warranty, and is not financial or investment advice. Trading can result in partial or total loss of capital. Signals, data, models, and safeguards may be incomplete or incorrect; no outcome or risk-free operation is guaranteed. You are responsible for independently verifying information, configuring the system, and every trading decision and order.
+
 > **Official Nordnet MCP Beta Ready:** NordClaw integrates exclusively with the **Official Nordnet MCP** standard (zero unofficial cookie scraping) and enforces Nordnet's published beta guardrails client-side—read-only `shadow` default, *Manuell godkjenning* (`guarded_approval`), `<= 5 orders/min` client rate limiter (under Nordnet's 6/min ceiling), `12h` session TTL tracking, Phase-1 stock-only filtering, isolated agent-account ID pinning, and a live MCP Schema Inspector. See **[docs/NORDNET_MCP_BETA.md](docs/NORDNET_MCP_BETA.md)** for the full security & compliance brief.
 
 ![NordClaw Control UI — Honest Outcome Ledger & Nordnet Fee Models](docs/screenshots/honest-outcome-ledger.png)
@@ -130,8 +132,6 @@ Before connecting live Nordnet credentials, run at least **20 real trading days 
 
 > **Security Note:** Keep the Web Control UI and Gateway bound to `127.0.0.1`. Use Tailscale or an SSH tunnel for remote access rather than exposing port `8000` directly to the internet.
 
-## License & Disclaimer
+## License
 
 Licensed under the **[GNU General Public License v3.0 only (`GPL-3.0-only`)](LICENSE)**.
-
-> **Not Financial Advice:** NordClaw is open-source research and trading-workbench software provided **as-is, without warranty of any kind**. Trading equities involves risk of capital loss; you are solely responsible for your brokerage configuration, risk parameters, and order approvals.
