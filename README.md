@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/vaernes/nordclaw/actions/workflows/ci.yml/badge.svg)](https://github.com/vaernes/nordclaw/actions/workflows/ci.yml)
 [![Desktop Builds](https://github.com/vaernes/nordclaw/actions/workflows/build-desktop.yml/badge.svg)](https://github.com/vaernes/nordclaw/actions/workflows/build-desktop.yml)
-[![Version](https://img.shields.io/badge/version-1.0.0--beta.2-orange)](https://github.com/vaernes/nordclaw/releases)
+[![Version](https://img.shields.io/badge/version-1.0.0--beta.3-orange)](https://github.com/vaernes/nordclaw/releases)
 [![Python](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey)](#option-1--desktop-app-no-docker--no-python)
 [![Safety Mode](https://img.shields.io/badge/default%20mode-shadow%20%2F%20guarded__approval-2ea44f)](config/policy.yaml)
@@ -10,7 +10,7 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPL--3.0--only-blue.svg)](LICENSE)
 [![Code Style: Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
-**NordClaw** (`1.0.0-beta.2`) — combining **Nord** (rooted in Nordic markets and Nordnet MCP, designed to expand across global broker MCPs) + **Claw** (English for Norwegian *klo*, a direct nod to OpenClaw & TradeClaw) — is a self-hosted, model-agnostic stock market monitoring and trading workbench for **Nordic, US, and European exchanges**. It pairs deterministic quantitative rules and fail-closed broker policy enforcement with plain-text **ICM (Interpretable Context Methodology)** memory, an **SQLite FTS5 Market Knowledge Archive**, and an **Honest Outcome Ledger**.
+**NordClaw** (`1.0.0-beta.3`) — combining **Nord** (rooted in Nordic markets and Nordnet MCP, designed to expand across global broker MCPs) + **Claw** (English for Norwegian *klo*, a direct nod to OpenClaw & TradeClaw) — is a self-hosted, model-agnostic stock market monitoring and trading workbench for **Nordic, US, and European exchanges**. It pairs deterministic quantitative rules and fail-closed broker policy enforcement with plain-text **ICM (Interpretable Context Methodology)** memory, an **SQLite FTS5 Market Knowledge Archive**, and an **Honest Outcome Ledger**.
 
 > **Official Nordnet MCP Beta Ready:** NordClaw integrates exclusively with the **Official Nordnet MCP** standard (zero unofficial cookie scraping) and enforces Nordnet's published beta guardrails client-side—read-only `shadow` default, *Manuell godkjenning* (`guarded_approval`), `<= 5 orders/min` client rate limiter (under Nordnet's 6/min ceiling), `12h` session TTL tracking, Phase-1 stock-only filtering, isolated agent-account ID pinning, and a live MCP Schema Inspector. See **[docs/NORDNET_MCP_BETA.md](docs/NORDNET_MCP_BETA.md)** for the full security & compliance brief.
 

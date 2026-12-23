@@ -3,7 +3,7 @@
 
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all, collect_data_files
+from PyInstaller.utils.hooks import collect_all, collect_data_files, copy_metadata
 
 ROOT = Path(SPECPATH).parent
 
@@ -37,6 +37,9 @@ for pkg in ("nicegui", "fastmcp"):
     hiddenimports += pkg_hidden
 
 datas += collect_data_files("mplfinance")
+datas += copy_metadata("genai_prices")
+datas += copy_metadata("pydantic-ai")
+datas += copy_metadata("pydantic_ai_slim")
 
 a = Analysis(
     [str(ROOT / "src" / "desktop" / "main.py")],

@@ -9,6 +9,9 @@ import sys
 import time
 from pathlib import Path
 
+# Prevent Pydantic plugins (e.g. logfire) from calling inspect.getsource() inside PyInstaller bundles.
+os.environ.setdefault("PYDANTIC_DISABLE_PLUGINS", "__all__")
+
 from src.desktop.launcher import DesktopSupervisor, find_free_port
 from src.desktop.paths import bootstrap_desktop_home, resolve_desktop_paths
 from src.desktop.secrets import OSKeyringSecretStore

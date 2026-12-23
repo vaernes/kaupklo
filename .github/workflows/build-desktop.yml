@@ -89,8 +89,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
+        if: matrix.platform != 'linux-x64'
         with:
           python-version: "3.12"
+      - name: Set up baseline x86-64 system Python (Linux)
+        if: matrix.platform == 'linux-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # actions/setup-python on ubuntu-latest ships libpython3.12 compiled with AVX2 (vinserti128),
+          # which crashes with SIGILL on older x86-64 CPUs (e.g. Ivy Bridge). Ubuntu's system python3
+          # targets baseline x86-64 so the desktop bundle runs on all 64-bit Intel/AMD CPUs.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-venv python3-dev binutils
+          /usr/bin/python3 --version
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/build-venv"
+          echo "$RUNNER_TEMP/build-venv/bin" >> "$GITHUB_PATH"
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -103,6 +117,12 @@ jobs:
           --git-sha "${{ needs.prepare.outputs.git_sha }}"
           --tag "${{ needs.prepare.outputs.release_tag }}"
           --output-dir dist/release
+      - name: Smoke-test Linux desktop binary
+        if: matrix.platform == 'linux-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dist/nordclaw/nordclaw --help
       - name: Upload bundle archive artifact
         uses: actions/upload-artifact@v4
         with:
