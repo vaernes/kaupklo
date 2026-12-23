@@ -2,14 +2,14 @@
 
 [![CI](https://github.com/vaernes/kaupklo/actions/workflows/ci.yml/badge.svg)](https://github.com/vaernes/kaupklo/actions/workflows/ci.yml)
 [![Desktop Builds](https://github.com/vaernes/kaupklo/actions/workflows/build-desktop.yml/badge.svg)](https://github.com/vaernes/kaupklo/actions/workflows/build-desktop.yml)
-[![Version](https://img.shields.io/badge/version-0.3.0--beta.2-orange)](https://github.com/vaernes/kaupklo/releases)
+[![Version](https://img.shields.io/badge/version-0.4.0--beta.1-orange)](https://github.com/vaernes/kaupklo/releases)
 [![Python](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey)](#option-1--desktop-app-no-docker--no-python)
 [![Safety Mode](https://img.shields.io/badge/default%20mode-shadow%20%2F%20guarded__approval-2ea44f)](config/policy.yaml)
 [![LLM](https://img.shields.io/badge/LLM-OpenAI--Compatible-6f42c1)](config/providers.yaml)
 [![Code Style: Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
-**Kaupklo** (`0.3.0-beta.2`) — from Old Norse/Norwegian ***kaup*** (*trade, deal, marketplace*) + ***klo*** (*claw*), a Nordic nod to OpenClaw & TradeClaw — is a self-hosted, model-agnostic stock market monitoring and trading workbench for **Nordic, US, and European exchanges** via Nordnet MCP. It pairs deterministic quantitative rules and fail-closed broker policy enforcement with plain-text **ICM (Interpretable Context Methodology)** memory and an **Honest Outcome Ledger**.
+**Kaupklo** (`0.4.0-beta.1`) — from Old Norse/Norwegian ***kaup*** (*trade, deal, marketplace*) + ***klo*** (*claw*), a Nordic nod to OpenClaw & TradeClaw — is a self-hosted, model-agnostic stock market monitoring and trading workbench for **Nordic, US, and European exchanges** via Nordnet MCP. It pairs deterministic quantitative rules and fail-closed broker policy enforcement with plain-text **ICM (Interpretable Context Methodology)** memory and an **Honest Outcome Ledger**.
 
 ![Kaupklo Control UI — Honest Outcome Ledger & Nordnet Fee Models](docs/screenshots/honest-outcome-ledger.png)
 

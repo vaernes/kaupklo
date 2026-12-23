@@ -375,11 +375,16 @@ def test_ci_workflow_and_readme_badges() -> None:
     ci = yaml.safe_load(ci_path.read_text(encoding="utf-8"))
     assert "test-and-lint" in ci["jobs"]
 
+    from src.version import read_pyproject_version
+
+    _, cur_ver = read_pyproject_version(REPO_ROOT)
+    badge_ver = cur_ver.replace("-", "--")
+
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     for expected in (
         "vaernes/kaupklo/actions/workflows/ci.yml/badge.svg",
         "vaernes/kaupklo/actions/workflows/build-desktop.yml/badge.svg",
-        "0.3.0--beta.2",
+        badge_ver,
         "python-3.12%2B",
         "Linux%20%7C%20Windows%20%7C%20macOS",
         "OpenAI--Compatible",
@@ -398,9 +403,13 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
         format_asset_prefix,
         format_build_id,
         pep440_to_semver,
+        read_pyproject_version,
         resolve_release_metadata,
         validate_release_tag,
     )
+
+    _, cur_ver = read_pyproject_version(REPO_ROOT)
+    assert cur_ver == "0.4.0-beta.1"
 
     script_path = REPO_ROOT / "packaging" / "build_desktop.py"
     spec = importlib.util.spec_from_file_location("kaupklo_build_desktop", script_path)
@@ -411,25 +420,25 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
     write_sha256_sums = build_desktop_mod.write_sha256_sums
 
     # Version & git-hash ID rules
-    assert pep440_to_semver("0.3.0b2") == "0.3.0-beta.2"
+    assert pep440_to_semver("0.4.0b1") == "0.4.0-beta.1"
     assert pep440_to_semver("1.0.0rc1") == "1.0.0-rc.1"
     assert pep440_to_semver("1.2.3") == "1.2.3"
-    assert format_build_id("0.3.0-beta.2", "b1f5144") == "0.3.0-beta.2+b1f5144"
-    assert format_asset_prefix("0.3.0-beta.2", "b1f5144") == "kaupklo-0.3.0-beta.2-b1f5144"
+    assert format_build_id(cur_ver, "b1f5144") == f"{cur_ver}+b1f5144"
+    assert format_asset_prefix(cur_ver, "b1f5144") == f"kaupklo-{cur_ver}-b1f5144"
 
     sample_sha = "b1f5144abcdef0123456789abcdef01234567890"
-    ok_tag = validate_release_tag("v0.3.0-beta.2", "0.3.0-beta.2", git_short_sha=sample_sha)
+    ok_tag = validate_release_tag(f"v{cur_ver}", cur_ver, git_short_sha=sample_sha)
     assert ok_tag["is_prerelease"] is True
-    ok_hash_tag = validate_release_tag("v0.3.0-beta.2-b1f5144", "0.3.0-beta.2", git_short_sha=sample_sha)
+    ok_hash_tag = validate_release_tag(f"v{cur_ver}-b1f5144", cur_ver, git_short_sha=sample_sha)
     assert ok_hash_tag["hash_suffix"] == "b1f5144"
     assert ok_hash_tag["is_prerelease"] is True
 
     with pytest.raises(ValueError, match="does not match pyproject.toml"):
-        validate_release_tag("v0.3.0-beta.9", "0.3.0-beta.2", git_short_sha=sample_sha)
+        validate_release_tag("v0.4.0-beta.9", cur_ver, git_short_sha=sample_sha)
     with pytest.raises(ValueError, match="does not match HEAD commit"):
-        validate_release_tag("v0.3.0-beta.2-deadbee", "0.3.0-beta.2", git_short_sha=sample_sha)
+        validate_release_tag(f"v{cur_ver}-deadbee", cur_ver, git_short_sha=sample_sha)
     with pytest.raises(ValueError, match="Invalid release tag"):
-        validate_release_tag("0.3.0-beta.2", "0.3.0-beta.2", git_short_sha=sample_sha)
+        validate_release_tag(cur_ver, cur_ver, git_short_sha=sample_sha)
 
     meta_hash = resolve_release_metadata(
         REPO_ROOT,
@@ -437,14 +446,14 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
         git_sha=sample_sha,
     )
     assert meta_hash["should_publish"] is True
-    assert meta_hash["release_tag"] == "v0.3.0-beta.2-b1f5144"
-    assert meta_hash["build_id"] == "0.3.0-beta.2+b1f5144"
-    assert meta_hash["asset_prefix"] == "kaupklo-0.3.0-beta.2-b1f5144"
+    assert meta_hash["release_tag"] == f"v{cur_ver}-b1f5144"
+    assert meta_hash["build_id"] == f"{cur_ver}+b1f5144"
+    assert meta_hash["asset_prefix"] == f"kaupklo-{cur_ver}-b1f5144"
     assert meta_hash["is_prerelease"] is True
 
     meta_dry = resolve_release_metadata(REPO_ROOT, publish_mode="dry_run", git_sha=sample_sha)
     assert meta_dry["should_publish"] is False
-    assert meta_dry["build_id"] == "0.3.0-beta.2+b1f5144"
+    assert meta_dry["build_id"] == f"{cur_ver}+b1f5144"
 
     # Workflow structure: prepare -> build -> release
     wf_path = REPO_ROOT / ".github" / "workflows" / "build-desktop.yml"
@@ -514,8 +523,8 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
         tag=meta_hash["release_tag"],
         repo_root=REPO_ROOT,
     )
-    assert tgz.name == "kaupklo-0.3.0-beta.2-b1f5144-linux-x64.tar.gz"
-    assert zp.name == "kaupklo-0.3.0-beta.2-b1f5144-windows-x64.zip"
+    assert tgz.name == f"kaupklo-{cur_ver}-b1f5144-linux-x64.tar.gz"
+    assert zp.name == f"kaupklo-{cur_ver}-b1f5144-windows-x64.zip"
 
     with tarfile.open(tgz, "r:gz") as tar:
         names = tar.getnames()
@@ -527,9 +536,9 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
         extracted_bi = tar.extractfile("kaupklo/BUILD_INFO.json")
         assert extracted_bi is not None
         bi_payload = json.loads(extracted_bi.read().decode("utf-8"))
-        assert bi_payload["build_id"] == "0.3.0-beta.2+b1f5144"
+        assert bi_payload["build_id"] == f"{cur_ver}+b1f5144"
         assert bi_payload["git_short_sha"] == "b1f5144"
-        assert bi_payload["tag"] == "v0.3.0-beta.2-b1f5144"
+        assert bi_payload["tag"] == f"v{cur_ver}-b1f5144"
 
     with zipfile.ZipFile(zp, "r") as zf:
         znames = zf.namelist()
@@ -539,8 +548,8 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
 
     sums = write_sha256_sums([tgz, zp], out_dir / "SHA256SUMS.txt")
     sums_text = sums.read_text(encoding="utf-8")
-    assert "kaupklo-0.3.0-beta.2-b1f5144-linux-x64.tar.gz" in sums_text
-    assert "kaupklo-0.3.0-beta.2-b1f5144-windows-x64.zip" in sums_text
+    assert f"kaupklo-{cur_ver}-b1f5144-linux-x64.tar.gz" in sums_text
+    assert f"kaupklo-{cur_ver}-b1f5144-windows-x64.zip" in sums_text
 
     # Runtime /api/health reports version + git_sha + build_id
     ws = tmp_path / "workspace"
@@ -557,7 +566,7 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
     )
     with TestClient(app) as client:
         h = client.get("/api/health").json()
-        assert h["version"] == "0.3.0-beta.2"
+        assert h["version"] == cur_ver
         assert len(h["git_sha"]) == 7
-        assert h["build_id"] == f"0.3.0-beta.2+{h['git_sha']}"
+        assert h["build_id"] == f"{cur_ver}+{h['git_sha']}"
 

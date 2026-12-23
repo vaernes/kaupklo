@@ -34,7 +34,7 @@ _RELEASE_TAG_RE = re.compile(
     r"^v(?P<base>\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)(?:-(?P<hash>[0-9a-f]{7}))?$"
 )
 _HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
-_FALLBACK_PEP440 = "0.3.0b2"
+_FALLBACK_PEP440 = "0.4.0b1"
 
 
 @dataclass(frozen=True)
