@@ -237,7 +237,7 @@ def test_websocket_streaming_and_direct_trader_guard(tmp_path: Path) -> None:
     ) -> AsyncIterator[str]:
         calls.append((agent, provider, model))
         yield "Hello "
-        yield "Kaupklo"
+        yield "NordClaw"
 
     # 1. In guarded_approval, market_scout streams and direct_trader is blocked
     app_guarded = create_app(
@@ -252,7 +252,7 @@ def test_websocket_streaming_and_direct_trader_guard(tmp_path: Path) -> None:
         assert [f["type"] for f in frames] == ["status", "trace", "delta", "delta", "final"]
         assert frames[0]["provider"] == "alpha"
         assert frames[0]["model"] == "alpha-nano"
-        assert frames[4]["content"] == "Hello Kaupklo"
+        assert frames[4]["content"] == "Hello NordClaw"
 
         ws.send_json({"agent": "direct_trader", "prompt": "buy TSLA"})
         err = ws.receive_json()
@@ -272,7 +272,7 @@ def test_websocket_streaming_and_direct_trader_guard(tmp_path: Path) -> None:
         frames = [ws.receive_json() for _ in range(5)]
         assert frames[0]["execution_mode"] == "direct_llm"
         assert frames[0]["direct_llm_confirmed"] is True
-        assert frames[4]["content"] == "Hello Kaupklo"
+        assert frames[4]["content"] == "Hello NordClaw"
 
 
 def test_mode_badge_spec_and_nicegui_ui_mount() -> None:
@@ -294,7 +294,7 @@ def test_mode_badge_spec_and_nicegui_ui_mount() -> None:
     with TestClient(mounted_app) as client:
         resp = client.get("/ui/")
         assert resp.status_code == 200
-        assert "Kaupklo" in resp.text
+        assert "NordClaw" in resp.text
         redir = client.get("/", follow_redirects=False)
         assert redir.status_code in (302, 307)
         assert redir.headers["location"] == "/ui/"

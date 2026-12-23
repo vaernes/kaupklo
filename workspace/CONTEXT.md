@@ -1,4 +1,4 @@
-# Kaupklo Workspace — ICM Root Contract (Layer 0–1)
+# NordClaw Workspace — ICM Root Contract (Layer 0–1)
 
 This folder implements **Interpretable Context Methodology (ICM)** for an auditable, model-agnostic equity trading workflow.
 

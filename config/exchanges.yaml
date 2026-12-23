@@ -1,4 +1,4 @@
-# Stock Exchange Registry for Kaupklo (multi-exchange Nordnet support)
+# Stock Exchange Registry for NordClaw (multi-exchange Nordnet & future broker MCP support)
 # Each entry maps a canonical MIC code to Yahoo Finance suffix, currency,
 # market hours, timezone, and default official disclosure / news source.
 

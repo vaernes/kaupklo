@@ -122,6 +122,7 @@ jobs:
       - name: Download packaged desktop bundles
         uses: actions/download-artifact@v4
         with:
+          pattern: nordclaw-*
           path: release-assets
           merge-multiple: true
       - name: Generate SHA256SUMS.txt
@@ -129,7 +130,7 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          LC_ALL=C sha256sum kaupklo-* > SHA256SUMS.txt
+          LC_ALL=C sha256sum nordclaw-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Create or update GitHub Release
         shell: bash
@@ -151,7 +152,7 @@ jobs:
           else
             gh release create "$TAG" release-assets/* \
               --target "$GITHUB_SHA" \
-              --title "Kaupklo $TAG ($BUILD_ID)" \
+              --title "NordClaw $TAG ($BUILD_ID)" \
               --notes "Build ID: \`$BUILD_ID\` (commit \`$GIT_SHA\`)" \
               --generate-notes \
               "${PRERELEASE_ARGS[@]}"

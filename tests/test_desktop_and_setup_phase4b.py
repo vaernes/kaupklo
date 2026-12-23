@@ -18,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_desktop_bootstrap_defaults_shadow_and_preserves_user_data(tmp_path: Path) -> None:
-    paths = resolve_desktop_paths(tmp_path / "kaupklo-home")
+    paths = resolve_desktop_paths(tmp_path / "nordclaw-home")
     bootstrap_desktop_home(paths, template_root=REPO_ROOT)
 
     assert paths.providers_path.exists()
@@ -198,7 +198,7 @@ def test_desktop_supervisor_launches_and_stops_isolated_sidecars(tmp_path: Path)
 
 
 def test_packaging_artifacts_and_ci_workflow_valid() -> None:
-    spec_path = REPO_ROOT / "packaging" / "kaupklo.spec"
+    spec_path = REPO_ROOT / "packaging" / "nordclaw.spec"
     build_script = REPO_ROOT / "packaging" / "build_desktop.py"
     workflow_path = REPO_ROOT / ".github" / "workflows" / "build-desktop.yml"
 

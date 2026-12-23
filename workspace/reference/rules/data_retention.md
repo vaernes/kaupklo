@@ -1,6 +1,6 @@
 # Data Storage & Retention Rules
 
-Kaupklo stores all collected exchange data, official filings, news articles, and manual research notes in a lightweight **SQLite FTS5 Market Knowledge Archive** (`data/gateway/market_knowledge.sqlite`) so LLM agents can search and analyze historical context without external vector-database dependencies.
+NordClaw stores all collected exchange data, official filings, news articles, and manual research notes in a lightweight **SQLite FTS5 Market Knowledge Archive** (`data/gateway/market_knowledge.sqlite`) so LLM agents can search and analyze historical context without external vector-database dependencies.
 
 > **Future Roadmap:** An optional hybrid/vector RAG layer (OpenAI-compatible `/v1/embeddings` reranking over `knowledge_docs`) is planned for a future release without changing this storage schema.
 

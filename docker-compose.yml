@@ -4,7 +4,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.proxy
-    container_name: kaupklo-paper-mcp
+    container_name: nordclaw-paper-mcp
     restart: unless-stopped
     command: ["python", "-m", "src.proxy.mock_broker_mcp"]
     environment:
@@ -18,7 +18,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.proxy
-    container_name: kaupklo-nordnet-guard
+    container_name: nordclaw-nordnet-guard
     restart: unless-stopped
     depends_on:
       - paper-mcp
@@ -39,11 +39,11 @@ services:
 
   # Trading Gateway Daemon + Web Control UI + Dual Agents + Quant Engine + Outcome Ledger
   # Holds NO Nordnet credentials; communicates with Nordnet only via nordnet-guard
-  kaupklo-gateway:
+  nordclaw-gateway:
     build:
       context: .
       dockerfile: Dockerfile.gateway
-    container_name: kaupklo-gateway
+    container_name: nordclaw-gateway
     restart: unless-stopped
     depends_on:
       - nordnet-guard

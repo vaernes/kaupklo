@@ -1,7 +1,7 @@
-# Kaupklo — System Architecture Specification (v2)
+# NordClaw — System Architecture Specification (v2)
 
 ## 1. Objective
-Build **Kaupklo**, a self-hosted, 24/7 stock monitoring and trading workbench inspired by OpenClaw's persistent gateway + chat control plane, specialized for equity trading on Oslo Børs (via Nordnet MCP). It supports both disciplined rule-guarded trading and an explicit opt-in autonomous **Direct LLM Execution** mode, with every decision audited in an **Honest Outcome Ledger**.
+Build **NordClaw**, a self-hosted, 24/7 stock monitoring and trading workbench inspired by OpenClaw's persistent gateway + chat control plane, specialized for equity trading across Nordic, US, and European exchanges (via Nordnet MCP and future broker MCP connectors). It supports both disciplined rule-guarded trading and an explicit opt-in autonomous **Direct LLM Execution** mode, with every decision audited in an **Honest Outcome Ledger**.
 
 ## 2. Core Design Principles
 - **Model-Agnostic by Construction:** Every LLM call speaks the standard OpenAI `/v1/chat/completions` contract (`base_url`, `api_key`, `model`) via `Pydantic AI`'s `OpenAICompatibleProvider`. Models hot-swap via `config/providers.yaml`.
@@ -18,7 +18,7 @@ Build **Kaupklo**, a self-hosted, 24/7 stock monitoring and trading workbench in
 | Component | Stack | Network / Secret Boundary |
 |---|---|---|
 | **Web Control UI** | NiceGUI (starter) or React + Vite + TradingView Lightweight Charts | Served on `127.0.0.1:8000` (Tailscale/SSH for remote access). Holds no secrets. |
-| **Trading Gateway Daemon** | Python FastAPI + WebSockets + `APScheduler` | Runs in `kaupklo-gateway` container. Owns chat sessions, schedules, LLM router, ledger API, and ICM I/O. No Nordnet token. |
+| **Trading Gateway Daemon** | Python FastAPI + WebSockets + `APScheduler` | Runs in `nordclaw-gateway` container. Owns chat sessions, schedules, LLM router, ledger API, and ICM I/O. No Nordnet token. |
 | **OpenAI-Compatible Router** | `Pydantic AI` (`OpenAIChatModel` + `OpenAICompatibleProvider`) | Resolves provider + model dynamically from `config/providers.yaml`. |
 | **Market Scout Agent** | Pydantic AI Agent + yfinance (or OpenBB v5 openbb-yfinance) + NewsWeb JSON/RSS | RO on `strategies`/`rules`; RW on `leads/inbox/` and append-only `stocks/`. No broker tools. |
 | **Trade Manager Agent** | Pydantic AI Agent + `src/quant/` + MCP Client | In `guarded_approval`, verifies leads deterministically with no raw web browsing. In `direct_llm`, receives explicit autonomous execution prompt & mode badge (still isolated from broker token). |
@@ -26,7 +26,7 @@ Build **Kaupklo**, a self-hosted, 24/7 stock monitoring and trading workbench in
 | **Honest Outcome Ledger** | SQLite (`src/quant/ledger.py`) | Records all signals/trades/exclusions tagged by `execution_mode` with modeled Nordnet fees & slippage. |
 | **Notification Adapter (Future)** | `src/gateway/notifications.py` (`NoOpNotifier`) | Placeholder interface for future SIGNL4 webhook / REST v2, `ntfy`, or Telegram alerts. |
 
-> **Deployment Modes:** `nordnet-guard` and `kaupklo-gateway` run either as isolated Docker containers (default 24/7 headless server mode) or as two bundled local OS sidecar processes backed by OS Keyring secret storage (Phase 4B desktop mode for Windows, macOS, and Linux — zero Docker or Python required).
+> **Deployment Modes:** `nordnet-guard` and `nordclaw-gateway` run either as isolated Docker containers (default 24/7 headless server mode) or as two bundled local OS sidecar processes backed by OS Keyring secret storage (Phase 4B desktop mode for Windows, macOS, and Linux — zero Docker or Python required).
 
 ## 4. Daily Two-Window Pipeline (CET — `guarded_approval` & `shadow`)
 1. **17:00 CET — Ingest (`src/quant/`)**: Fetch daily OHLCV bars via standalone `yfinance` (`.OL`, >=400 trading days; compatible with OpenBB v5 `openbb-yfinance` / `obb.yfinance`) and Oslo Børs NewsWeb JSON API (`api3.oslo.oslobors.no/v1/newsreader/list`, with optional RSS fallback) into immutable snapshots under `workspace/runs/YYYY-MM-DD/`.

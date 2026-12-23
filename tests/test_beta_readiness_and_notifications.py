@@ -302,7 +302,7 @@ async def test_phase6_notification_adapters_and_read_only_ack(tmp_path: Path) ->
         return httpx.Response(200, json={"ok": True})
 
     event = AlertEvent(
-        title="Kaupklo Alert",
+        title="NordClaw Alert",
         message="EQNR order staged",
         severity="action_required",
         external_id="ord-1",
@@ -320,7 +320,7 @@ async def test_phase6_notification_adapters_and_read_only_ack(tmp_path: Path) ->
         )
         assert await s4_api.send(event) is True
 
-        ntfy = NtfyNotifier(base_url="https://ntfy.example", topic="kaupklo", token="ntfy-tok", http_client=hc)
+        ntfy = NtfyNotifier(base_url="https://ntfy.example", topic="nordclaw", token="ntfy-tok", http_client=hc)
         assert await ntfy.send(event) is True
 
         tg = TelegramNotifier(bot_token="123:ABC", chat_id="456", http_client=hc)
@@ -330,7 +330,7 @@ async def test_phase6_notification_adapters_and_read_only_ack(tmp_path: Path) ->
     assert seen[0][0] == "https://connect.signl4.com/webhook/demo"
     assert seen[1][1]["x-s4-api-key"] == "s4-secret"
     assert seen[1][1]["x-s4-alertingscenario"] == "multi_ack"
-    assert seen[2][0] == "https://ntfy.example/kaupklo"
+    assert seen[2][0] == "https://ntfy.example/nordclaw"
     assert seen[2][1]["priority"] == "4"
     assert seen[2][1]["authorization"] == "Bearer ntfy-tok"
     assert seen[3][0] == "https://api.telegram.org/bot123:ABC/sendMessage"
@@ -382,8 +382,8 @@ def test_ci_workflow_and_readme_badges() -> None:
 
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     for expected in (
-        "vaernes/kaupklo/actions/workflows/ci.yml/badge.svg",
-        "vaernes/kaupklo/actions/workflows/build-desktop.yml/badge.svg",
+        "vaernes/nordclaw/actions/workflows/ci.yml/badge.svg",
+        "vaernes/nordclaw/actions/workflows/build-desktop.yml/badge.svg",
         badge_ver,
         "python-3.12%2B",
         "Linux%20%7C%20Windows%20%7C%20macOS",
@@ -412,7 +412,7 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
     assert cur_ver == "0.4.0-beta.1"
 
     script_path = REPO_ROOT / "packaging" / "build_desktop.py"
-    spec = importlib.util.spec_from_file_location("kaupklo_build_desktop", script_path)
+    spec = importlib.util.spec_from_file_location("nordclaw_build_desktop", script_path)
     assert spec is not None and spec.loader is not None
     build_desktop_mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(build_desktop_mod)
@@ -424,7 +424,7 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
     assert pep440_to_semver("1.0.0rc1") == "1.0.0-rc.1"
     assert pep440_to_semver("1.2.3") == "1.2.3"
     assert format_build_id(cur_ver, "b1f5144") == f"{cur_ver}+b1f5144"
-    assert format_asset_prefix(cur_ver, "b1f5144") == f"kaupklo-{cur_ver}-b1f5144"
+    assert format_asset_prefix(cur_ver, "b1f5144") == f"nordclaw-{cur_ver}-b1f5144"
 
     sample_sha = "b1f5144abcdef0123456789abcdef01234567890"
     ok_tag = validate_release_tag(f"v{cur_ver}", cur_ver, git_short_sha=sample_sha)
@@ -448,7 +448,7 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
     assert meta_hash["should_publish"] is True
     assert meta_hash["release_tag"] == f"v{cur_ver}-b1f5144"
     assert meta_hash["build_id"] == f"{cur_ver}+b1f5144"
-    assert meta_hash["asset_prefix"] == f"kaupklo-{cur_ver}-b1f5144"
+    assert meta_hash["asset_prefix"] == f"nordclaw-{cur_ver}-b1f5144"
     assert meta_hash["is_prerelease"] is True
 
     meta_dry = resolve_release_metadata(REPO_ROOT, publish_mode="dry_run", git_sha=sample_sha)
@@ -486,20 +486,20 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
     # README Option 1 download link must point to Releases, not Actions workflow runs
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     option1_section = readme.split("### Option 1", 1)[1].split("### Option 2", 1)[0]
-    assert "https://github.com/vaernes/kaupklo/releases" in option1_section
+    assert "https://github.com/vaernes/nordclaw/releases" in option1_section
     assert "actions/workflows/build-desktop.yml" not in option1_section
     for asset in (
-        "kaupklo-<ver>-<sha>-linux-x64.tar.gz",
-        "kaupklo-<ver>-<sha>-windows-x64.zip",
-        "kaupklo-<ver>-<sha>-macos-arm64.tar.gz",
+        "nordclaw-<ver>-<sha>-linux-x64.tar.gz",
+        "nordclaw-<ver>-<sha>-windows-x64.zip",
+        "nordclaw-<ver>-<sha>-macos-arm64.tar.gz",
         "SHA256SUMS.txt",
     ):
         assert asset in option1_section
 
     # Exercise packager: stamps BUILD_INFO.json with git hash + builds tar.gz / zip + SHA256SUMS
-    bundle_dir = tmp_path / "dist" / "kaupklo"
+    bundle_dir = tmp_path / "dist" / "nordclaw"
     (bundle_dir / "config").mkdir(parents=True)
-    exe_file = bundle_dir / "kaupklo"
+    exe_file = bundle_dir / "nordclaw"
     exe_file.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
     exe_file.chmod(0o755)
     (bundle_dir / "config" / "policy.yaml").write_text("execution_mode: shadow\n", encoding="utf-8")
@@ -523,17 +523,17 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
         tag=meta_hash["release_tag"],
         repo_root=REPO_ROOT,
     )
-    assert tgz.name == f"kaupklo-{cur_ver}-b1f5144-linux-x64.tar.gz"
-    assert zp.name == f"kaupklo-{cur_ver}-b1f5144-windows-x64.zip"
+    assert tgz.name == f"nordclaw-{cur_ver}-b1f5144-linux-x64.tar.gz"
+    assert zp.name == f"nordclaw-{cur_ver}-b1f5144-windows-x64.zip"
 
     with tarfile.open(tgz, "r:gz") as tar:
         names = tar.getnames()
-        assert "kaupklo/kaupklo" in names
-        assert "kaupklo/BUILD_INFO.json" in names
-        assert "kaupklo/config/policy.yaml" in names
-        exe_info = tar.getmember("kaupklo/kaupklo")
+        assert "nordclaw/nordclaw" in names
+        assert "nordclaw/BUILD_INFO.json" in names
+        assert "nordclaw/config/policy.yaml" in names
+        exe_info = tar.getmember("nordclaw/nordclaw")
         assert bool(exe_info.mode & stat.S_IXUSR)
-        extracted_bi = tar.extractfile("kaupklo/BUILD_INFO.json")
+        extracted_bi = tar.extractfile("nordclaw/BUILD_INFO.json")
         assert extracted_bi is not None
         bi_payload = json.loads(extracted_bi.read().decode("utf-8"))
         assert bi_payload["build_id"] == f"{cur_ver}+b1f5144"
@@ -542,14 +542,14 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
 
     with zipfile.ZipFile(zp, "r") as zf:
         znames = zf.namelist()
-        assert "kaupklo/kaupklo" in znames
-        assert "kaupklo/BUILD_INFO.json" in znames
-        assert "kaupklo/config/policy.yaml" in znames
+        assert "nordclaw/nordclaw" in znames
+        assert "nordclaw/BUILD_INFO.json" in znames
+        assert "nordclaw/config/policy.yaml" in znames
 
     sums = write_sha256_sums([tgz, zp], out_dir / "SHA256SUMS.txt")
     sums_text = sums.read_text(encoding="utf-8")
-    assert f"kaupklo-{cur_ver}-b1f5144-linux-x64.tar.gz" in sums_text
-    assert f"kaupklo-{cur_ver}-b1f5144-windows-x64.zip" in sums_text
+    assert f"nordclaw-{cur_ver}-b1f5144-linux-x64.tar.gz" in sums_text
+    assert f"nordclaw-{cur_ver}-b1f5144-windows-x64.zip" in sums_text
 
     # Runtime /api/health reports version + git_sha + build_id
     ws = tmp_path / "workspace"

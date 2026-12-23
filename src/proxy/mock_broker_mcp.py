@@ -51,7 +51,7 @@ def build_mock_broker_mcp(
         cash_nok=Decimal(str(initial_cash_nok)),
         fail_quote_tickers={t.upper() for t in (fail_quote_tickers or set())},
     )
-    mcp = FastMCP("kaupklo-paper-mcp")
+    mcp = FastMCP("nordclaw-paper-mcp")
 
     @mcp.tool
     def get_quote(ticker: str) -> dict[str, Any]:

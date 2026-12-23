@@ -1,4 +1,4 @@
-"""Kaupklo Gateway Daemon — FastAPI WebSocket control plane, scheduler, ledger API & UI.
+"""NordClaw Gateway Daemon — FastAPI WebSocket control plane, scheduler, ledger API & UI.
 
 Binds strictly to 127.0.0.1 by default. Holds NO Nordnet brokerage credentials.
 """
@@ -232,7 +232,7 @@ def _build_default_state(
     proxy_url = proxy_mcp_url or os.environ.get("PROXY_MCP_URL", "http://127.0.0.1:8001/mcp")
     notifier_name = notifier_backend or os.environ.get("NOTIFIER_BACKEND", "noop")
     setup_marker = setup_marker_path or Path(
-        os.environ.get("KAUPKLO_SETUP_MARKER", str(pol.parent / "setup_complete.json"))
+        os.environ.get("NORDCLAW_SETUP_MARKER", str(pol.parent / "setup_complete.json"))
     )
 
     fee_class, slippage = _load_cost_model(pol)
@@ -295,7 +295,7 @@ def create_app(
                 gw.heartbeats.shutdown()
 
     build_info = get_build_info()
-    application = FastAPI(title="Kaupklo Gateway", version=build_info.build_id, lifespan=lifespan)
+    application = FastAPI(title="NordClaw Gateway", version=build_info.build_id, lifespan=lifespan)
     application.state.gateway = gw
 
     @application.get("/")
@@ -358,7 +358,7 @@ def create_app(
         if safe_mode and safe_mode not in {"shadow", "guarded_approval", "direct_llm"}:
             raise HTTPException(status_code=400, detail=f"Invalid execution_mode: {execution_mode}")
         tag = safe_mode or "all"
-        filename = f"kaupklo_ledger_{tag}.csv"
+        filename = f"nordclaw_ledger_{tag}.csv"
         out_path = gw.workspace_dir / "runs" / "exports" / filename
         gw.ledger.export_csv(out_path, execution_mode=safe_mode)
         return FileResponse(out_path, media_type="text/csv", filename=filename)
@@ -428,10 +428,10 @@ def create_app(
     async def test_notification() -> dict[str, Any]:
         sent = await gw.notifier.send(
             AlertEvent(
-                title="Kaupklo Test Alert",
+                title="NordClaw Test Alert",
                 message="Notification adapter health check.",
                 severity="info",
-                external_id="kaupklo-test-alert",
+                external_id="nordclaw-test-alert",
             )
         )
         return {"backend": gw.notifier_backend, "sent": sent}

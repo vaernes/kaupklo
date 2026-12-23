@@ -60,7 +60,7 @@ def fetch_sec_edgar_filings(
     client: httpx.Client,
     base_url: str = "https://data.sec.gov",
     tickers_url: str = "https://www.sec.gov/files/company_tickers.json",
-    user_agent: str = "Kaupklo/0.3 (self-hosted-workbench)",
+    user_agent: str = "NordClaw/0.4 (self-hosted-workbench)",
     max_filings: int = 10,
     cik_cache: dict[str, str] | None = None,
 ) -> list[NewsAnnouncement]:
@@ -296,7 +296,7 @@ class NewsSourceRegistry:
                     "base_url": "https://data.sec.gov",
                     "tickers_url": "https://www.sec.gov/files/company_tickers.json",
                     "user_agent_env": "SEC_EDGAR_USER_AGENT",
-                    "default_user_agent": "Kaupklo/0.3 (self-hosted-workbench)",
+                    "default_user_agent": "NordClaw/0.4 (self-hosted-workbench)",
                     "exchanges": ["XNAS", "XNYS"],
                     "requires_api_key": False,
                     "enabled": True,
@@ -357,7 +357,7 @@ class NewsSourceRegistry:
         owns_client = http_client is None
         client = http_client or httpx.Client(
             timeout=timeout,
-            headers={"User-Agent": "Kaupklo/0.3", "Accept": "application/json"},
+            headers={"User-Agent": "NordClaw/0.4", "Accept": "application/json"},
         )
         deduped: dict[tuple[str, str], NewsAnnouncement] = {}
         cik_cache: dict[str, str] = {}
@@ -404,7 +404,7 @@ class NewsSourceRegistry:
                             if src_type == "sec_edgar":
                                 ua_env = str(cfg.get("user_agent_env") or "SEC_EDGAR_USER_AGENT")
                                 ua = os.environ.get(ua_env) or str(
-                                    cfg.get("default_user_agent") or "Kaupklo/0.3"
+                                    cfg.get("default_user_agent") or "NordClaw/0.4"
                                 )
                                 items = fetch_sec_edgar_filings(
                                     canon,
@@ -513,7 +513,7 @@ class NewsSourceRegistry:
                 resp = await client.get(url, params={"issuer": "EQNR", "fromDate": today.isoformat(), "toDate": today.isoformat()})
             elif src_type == "sec_edgar":
                 ua = os.environ.get(str(cfg.get("user_agent_env") or "SEC_EDGAR_USER_AGENT")) or str(
-                    cfg.get("default_user_agent") or "Kaupklo/0.3"
+                    cfg.get("default_user_agent") or "NordClaw/0.4"
                 )
                 url = str(cfg.get("tickers_url") or "https://www.sec.gov/files/company_tickers.json")
                 resp = await client.get(url, headers={"User-Agent": ua})

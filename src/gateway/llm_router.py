@@ -1,6 +1,6 @@
 """Pure OpenAI-API-compatible LLM router backed by config/providers.yaml.
 
-Guarantees Kaupklo never depends on vendor-specific SDKs.
+Guarantees NordClaw never depends on vendor-specific SDKs.
 Supports live hot-swapping whenever config/providers.yaml changes on disk.
 """
 

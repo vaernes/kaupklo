@@ -1,4 +1,4 @@
-"""Local OS sidecar supervisor for Kaupklo desktop mode (paper-mcp, guard, gateway)."""
+"""Local OS sidecar supervisor for NordClaw desktop mode (paper-mcp, guard, gateway)."""
 
 from __future__ import annotations
 
@@ -100,7 +100,7 @@ class DesktopSupervisor:
         )
         self._procs.append(
             (
-                "kaupklo-guard",
+                "nordclaw-guard",
                 subprocess.Popen(
                     [*cmd_prefix, "--role", "guard", "--port", str(self.guard_port)],
                     env=guard_env,
@@ -117,7 +117,7 @@ class DesktopSupervisor:
         )
         self._procs.append(
             (
-                "kaupklo-gateway",
+                "nordclaw-gateway",
                 subprocess.Popen(
                     [*cmd_prefix, "--role", "gateway", "--port", str(self.gateway_port)],
                     env=gateway_env,
@@ -147,7 +147,7 @@ class DesktopSupervisor:
                 except httpx.HTTPError as exc:
                     last_error = exc
                 time.sleep(0.2)
-        raise TimeoutError(f"Kaupklo Gateway did not become ready within {timeout_sec}s: {last_error}")
+        raise TimeoutError(f"NordClaw Gateway did not become ready within {timeout_sec}s: {last_error}")
 
     def stop(self, timeout_sec: float = 5.0) -> None:
         for _name, proc in reversed(self._procs):

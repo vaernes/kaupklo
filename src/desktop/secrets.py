@@ -41,7 +41,7 @@ class SecretStore(Protocol):
 class OSKeyringSecretStore:
     """Stores secrets in macOS Keychain, Windows Credential Manager, or Linux Secret Service."""
 
-    def __init__(self, service_name: str = "kaupklo") -> None:
+    def __init__(self, service_name: str = "nordclaw") -> None:
         self.service_name = service_name
 
     def get_secret(self, key: str) -> str | None:
@@ -128,7 +128,7 @@ def build_gateway_env(
     gateway_port: int,
     base_env: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Build isolated env for kaupklo-gateway: holds LLM keys, NO broker credentials."""
+    """Build isolated env for nordclaw-gateway: holds LLM keys, NO broker credentials."""
     env = dict(base_env if base_env is not None else os.environ)
     for key in GUARD_ONLY_ENV_KEYS:
         env.pop(key, None)
@@ -149,7 +149,7 @@ def build_gateway_env(
             "PROXY_MCP_URL": f"http://127.0.0.1:{proxy_port}/mcp",
             "GATEWAY_HOST": "127.0.0.1",
             "GATEWAY_PORT": str(gateway_port),
-            "KAUPKLO_SETUP_MARKER": str(paths.setup_marker_path),
+            "NORDCLAW_SETUP_MARKER": str(paths.setup_marker_path),
             "NOTIFIER_BACKEND": "noop",
         }
     )

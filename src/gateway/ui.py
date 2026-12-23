@@ -1,4 +1,4 @@
-"""Modern OpenClaw / LibreChat-inspired NiceGUI Control UI for Kaupklo (mounted at /ui)."""
+"""Modern OpenClaw / LibreChat-inspired NiceGUI Control UI for NordClaw (mounted at /ui)."""
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from src.quant.ledger import (
     normalize_fee_class,
 )
 from src.quant.readiness import evaluate_shadow_readiness
+from src.version import get_build_info
 
 if TYPE_CHECKING:
     from src.gateway.app import GatewayState
@@ -70,7 +71,7 @@ STARTER_PROMPTS: list[tuple[str, str, str]] = [
     (
         "shield",
         "Review trailing-stop exit rules",
-        "Summarize Kaupklo's mandatory SMA50 and 2.5x ATR14 trailing-stop exit rules.",
+        "Summarize NordClaw's mandatory SMA50 and 2.5x ATR14 trailing-stop exit rules.",
     ),
     (
         "public",
@@ -428,7 +429,7 @@ def _section_header(title: str, subtitle: str) -> None:
 def _build_control_ui_page() -> None:
     state = _ACTIVE_STATE
     if state is None:
-        ui.label("Kaupklo Gateway state not initialized.")
+        ui.label("NordClaw Gateway state not initialized.")
         return
 
     _inject_modern_theme()
@@ -554,7 +555,7 @@ def _build_control_ui_page() -> None:
 
     def _switch_view(view_key: str) -> None:
         ui_state["active_view"] = view_key
-        header_title.set_text(view_titles.get(view_key, "Kaupklo"))
+        header_title.set_text(view_titles.get(view_key, "NordClaw"))
         for k, container in view_containers.items():
             container.set_visibility(k == view_key)
         for k, btn in nav_buttons.items():
@@ -599,9 +600,11 @@ def _build_control_ui_page() -> None:
                 with ui.row().classes("items-center gap-2"):
                     ui.avatar(icon="radar", color="emerald-600", text_color="white", size="sm")
                     with ui.column().classes("gap-0"):
-                        ui.label("Kaupklo").classes("text-sm font-bold text-zinc-100 leading-tight")
+                        ui.label("NordClaw").classes("text-sm font-bold text-zinc-100 leading-tight")
                         ui.label("AI Trading Workbench").classes("text-[10px] text-zinc-500")
-                ui.badge("beta.2", color="grey-9").classes("text-[10px] px-1.5 py-0.5 text-zinc-400")
+                ui.badge(f"v{get_build_info().version}", color="grey-9").classes(
+                    "text-[10px] px-1.5 py-0.5 text-zinc-400"
+                )
 
             ui.button("New Chat", icon="add", color="primary", on_click=_new_chat_session).props(
                 "unelevated"
@@ -1882,10 +1885,10 @@ def _build_control_ui_page() -> None:
                     async def _test_notify() -> None:
                         sent = await state.notifier.send(
                             AlertEvent(
-                                title="Kaupklo Test Alert",
+                                title="NordClaw Test Alert",
                                 message="Notification health check from Control UI.",
                                 severity="info",
-                                external_id="kaupklo-ui-test",
+                                external_id="nordclaw-ui-test",
                             )
                         )
                         ui.notify(
@@ -2045,7 +2048,7 @@ def _build_setup_wizard_page() -> None:
     """Modern stepped First-Run Setup Wizard (zero Docker / zero Python knowledge required)."""
     state = _ACTIVE_STATE
     if state is None:
-        ui.label("Kaupklo Gateway state not initialized.")
+        ui.label("NordClaw Gateway state not initialized.")
         return
 
     _inject_modern_theme()
@@ -2065,7 +2068,7 @@ def _build_setup_wizard_page() -> None:
     with ui.header().classes("kk-topbar h-14 px-5 flex items-center justify-between z-50"):
         with ui.row().classes("items-center gap-2.5"):
             ui.avatar(icon="radar", color="emerald-600", text_color="white", size="sm")
-            ui.label("Kaupklo Setup Wizard").classes("text-sm font-bold text-zinc-100")
+            ui.label("NordClaw Setup Wizard").classes("text-sm font-bold text-zinc-100")
         ui.button(
             "Back to Workspace", icon="arrow_back", on_click=lambda: ui.navigate.to("/")
         ).props("flat dense color=grey-4").classes("text-xs")
@@ -2285,11 +2288,11 @@ def _build_setup_wizard_page() -> None:
                 )
                 + "\n",
             )
-            ui.notify("Setup saved! Opening Kaupklo Workspace.", color="positive")
+            ui.notify("Setup saved! Opening NordClaw Workspace.", color="positive")
             ui.navigate.to("/")
 
         ui.button(
-            "Save & Launch Kaupklo", icon="rocket_launch", color="primary", on_click=_save_and_launch
+            "Save & Launch NordClaw", icon="rocket_launch", color="primary", on_click=_save_and_launch
         ).props("unelevated").classes("w-full py-3 text-sm font-semibold")
 
 
@@ -2303,7 +2306,7 @@ def mount_control_ui(app: FastAPI, state: GatewayState, *, mount_path: str = "/u
         _PAGES_REGISTERED = True
     ui.run_with(
         app,
-        title="Kaupklo Control UI",
+        title="NordClaw Control UI",
         mount_path=mount_path,
         dark=True,
         show_welcome_message=False,

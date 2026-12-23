@@ -39,13 +39,13 @@ def find_bundle_root() -> Path:
 
 
 def resolve_desktop_paths(base_dir: Path | None = None) -> DesktopPaths:
-    """Resolve OS-appropriate per-user data directory for Kaupklo desktop runs."""
+    """Resolve OS-appropriate per-user data directory for NordClaw desktop runs."""
     if base_dir is not None:
         root = base_dir.resolve()
-    elif os.environ.get("KAUPKLO_HOME"):
-        root = Path(os.environ["KAUPKLO_HOME"]).expanduser().resolve()
+    elif os.environ.get("NORDCLAW_HOME"):
+        root = Path(os.environ["NORDCLAW_HOME"]).expanduser().resolve()
     else:
-        root = Path(platformdirs.user_data_dir("Kaupklo", "Kaupklo")).resolve()
+        root = Path(platformdirs.user_data_dir("NordClaw", "NordClaw")).resolve()
 
     config_dir = root / "config"
     data_dir = root / "data"

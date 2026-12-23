@@ -3,9 +3,9 @@ requires = ["setuptools>=69.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "kaupklo"
+name = "nordclaw"
 version = "0.4.0b1"
-description = "Kaupklo: self-hosted OpenClaw-style stock workbench with ICM memory, Honest Outcome Ledger, guarded and direct LLM execution modes, and fail-closed FastMCP broker proxy."
+description = "NordClaw: self-hosted OpenClaw-style stock workbench with ICM memory, Honest Outcome Ledger, guarded and direct LLM execution modes, and fail-closed FastMCP broker proxy."
 requires-python = ">=3.12"
 dependencies = [
     "apscheduler>=3.10.4",
@@ -29,9 +29,9 @@ dependencies = [
 ]
 
 [project.scripts]
-kaupklo = "src.desktop.main:main"
-kaupklo-guard = "src.proxy.nordnet_guard:main"
-kaupklo-gateway = "src.gateway.app:main"
+nordclaw = "src.desktop.main:main"
+nordclaw-guard = "src.proxy.nordnet_guard:main"
+nordclaw-gateway = "src.gateway.app:main"
 
 [project.optional-dependencies]
 desktop = [

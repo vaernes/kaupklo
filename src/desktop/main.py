@@ -61,7 +61,7 @@ def _run_launcher(home_dir: Path | None, gateway_port: int | None, open_browser:
     supervisor.start()
     try:
         supervisor.wait_until_ready()
-        print(f"Kaupklo is running at {supervisor.url} (Ctrl+C to stop).", flush=True)
+        print(f"NordClaw is running at {supervisor.url} (Ctrl+C to stop).", flush=True)
         while not stop_requested:
             for name, proc in supervisor.processes:
                 if proc.poll() is not None:
@@ -74,7 +74,7 @@ def _run_launcher(home_dir: Path | None, gateway_port: int | None, open_browser:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Kaupklo Desktop App & Sidecar Runner")
+    parser = argparse.ArgumentParser(description="NordClaw Desktop App & Sidecar Runner")
     parser.add_argument(
         "--role",
         choices=["launcher", "paper-mcp", "guard", "gateway"],
@@ -85,7 +85,7 @@ def main(argv: list[str] | None = None) -> None:
         "--home",
         type=Path,
         default=None,
-        help="Override Kaupklo user data directory (defaults to OS app-data folder).",
+        help="Override NordClaw user data directory (defaults to OS app-data folder).",
     )
     parser.add_argument(
         "--port",

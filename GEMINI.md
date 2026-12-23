@@ -1,10 +1,10 @@
 ---
-description: Core architecture, execution modes, security invariants, and engineering standards for Kaupklo.
+description: Core architecture, execution modes, security invariants, and engineering standards for NordClaw.
 ---
 
-# Kaupklo — Antigravity Workspace Rules
+# NordClaw — Antigravity Workspace Rules
 
-You are working on Kaupklo, a self-hosted, OpenClaw-style stock market monitoring and trading workbench. Real capital may be connected via Nordnet MCP. Follow these architectural boundaries closely.
+You are working on NordClaw, a self-hosted, OpenClaw-style stock market monitoring and trading workbench. Real capital may be connected via Nordnet MCP (or future broker MCP connectors). Follow these architectural boundaries closely.
 
 ## Core Architecture & Safety Boundaries
 1. **Strict OpenAI-API Model Agnosticism:** Route LLM calls through `src/gateway/llm_router.py` using `pydantic_ai.providers.openai_compatible.OpenAICompatibleProvider` and `config/providers.yaml`. Avoid importing vendor-specific SDKs inside agent or gateway code.

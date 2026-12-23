@@ -42,7 +42,7 @@ from src.quant.trend_engine import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_DIRECT_SYSTEM_PROMPT = (
-    "You are Kaupklo's Direct Trader agent running in opt-in direct_llm execution mode.\n"
+    "You are NordClaw's Direct Trader agent running in opt-in direct_llm execution mode.\n"
     "Emit a single schema-validated DirectOrderProposal JSON matching the user's request.\n"
     "All order submissions still pass through nordnet-guard (KILL_SWITCH, audit.jsonl, "
     "credential isolation, and any configured outer ceilings)."

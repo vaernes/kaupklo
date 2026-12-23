@@ -1,4 +1,4 @@
-"""Cross-platform helper script to build and package the Kaupklo standalone desktop bundle."""
+"""Cross-platform helper script to build and package the NordClaw standalone desktop bundle."""
 
 from __future__ import annotations
 
@@ -107,11 +107,11 @@ def write_sha256_sums(files: list[Path], output_path: Path) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build and optionally archive the Kaupklo desktop bundle.")
+    parser = argparse.ArgumentParser(description="Build and optionally archive the NordClaw desktop bundle.")
     parser.add_argument(
         "--archive-name",
         default="",
-        help="Optional archive base name (e.g. kaupklo-0.3.0-beta.2-b1f5144-linux-x64).",
+        help="Optional archive base name (e.g. nordclaw-0.4.0-beta.1-b1f5144-linux-x64).",
     )
     parser.add_argument(
         "--archive-format",
@@ -137,12 +137,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--skip-build",
         action="store_true",
-        help="Skip running PyInstaller and only package an existing dist/kaupklo directory.",
+        help="Skip running PyInstaller and only package an existing dist/nordclaw directory.",
     )
     args = parser.parse_args(argv)
 
     if not args.skip_build:
-        spec_path = REPO_ROOT / "packaging" / "kaupklo.spec"
+        spec_path = REPO_ROOT / "packaging" / "nordclaw.spec"
         cmd = [
             sys.executable,
             "-m",
@@ -157,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
             return rc
 
     if args.archive_name:
-        bundle_dir = REPO_ROOT / "dist" / "kaupklo"
+        bundle_dir = REPO_ROOT / "dist" / "nordclaw"
         out_dir = Path(args.output_dir)
         if not out_dir.is_absolute():
             out_dir = REPO_ROOT / out_dir

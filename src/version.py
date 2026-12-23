@@ -1,10 +1,10 @@
-"""Single-source release versioning and Git-hash build ID helpers for Kaupklo.
+"""Single-source release versioning and Git-hash build ID helpers for NordClaw.
 
 Versioning rule:
-- Source of truth is ``pyproject.toml`` (PEP 440, e.g. ``0.3.0b2`` -> SemVer ``0.3.0-beta.2``).
+- Source of truth is ``pyproject.toml`` (PEP 440, e.g. ``0.4.0b1`` -> SemVer ``0.4.0-beta.1``).
 - Every build carries the 7-character Git commit SHA as its build ID:
-  - SemVer build metadata (app, ``/api/health``, ``BUILD_INFO.json``): ``0.3.0-beta.2+<sha7>``
-  - URL-safe release archive prefix: ``kaupklo-0.3.0-beta.2-<sha7>``
+  - SemVer build metadata (app, ``/api/health``, ``BUILD_INFO.json``): ``0.4.0-beta.1+<sha7>``
+  - URL-safe release archive prefix: ``nordclaw-0.4.0-beta.1-<sha7>``
 - Release tags must match ``pyproject.toml`` using either:
   - ``vMAJOR.MINOR.PATCH`` (stable)
   - ``vMAJOR.MINOR.PATCH-(alpha|beta|rc).N`` (pre-release)
@@ -49,7 +49,7 @@ class BuildInfo:
 
 
 def pep440_to_semver(pep440_version: str) -> str:
-    """Convert a Kaupklo PEP 440 version string (e.g. ``0.3.0b2``) to SemVer (``0.3.0-beta.2``)."""
+    """Convert a NordClaw PEP 440 version string (e.g. ``0.4.0b1``) to SemVer (``0.4.0-beta.1``)."""
     cleaned = pep440_version.strip()
     match = _PEP440_RE.match(cleaned)
     if not match:
@@ -73,7 +73,7 @@ def read_pyproject_version(repo_root: Path | None = None) -> tuple[str, str]:
         if pep440:
             return pep440, pep440_to_semver(pep440)
     try:
-        pep440 = metadata.version("kaupklo")
+        pep440 = metadata.version("nordclaw")
         return pep440, pep440_to_semver(pep440)
     except metadata.PackageNotFoundError:
         return _FALLBACK_PEP440, pep440_to_semver(_FALLBACK_PEP440)
@@ -81,7 +81,7 @@ def read_pyproject_version(repo_root: Path | None = None) -> tuple[str, str]:
 
 def resolve_git_sha(repo_root: Path | None = None, *, short: bool = False) -> str:
     """Resolve the current Git commit SHA from environment or ``git rev-parse``."""
-    for env_key in ("KAUPKLO_GIT_SHA", "GITHUB_SHA"):
+    for env_key in ("NORDCLAW_GIT_SHA", "GITHUB_SHA"):
         candidate = os.environ.get(env_key, "").strip()
         if _HEX_SHA_RE.match(candidate):
             lowered = candidate.lower()
@@ -113,11 +113,11 @@ def format_build_id(semver: str, git_short_sha: str) -> str:
 
 
 def format_asset_prefix(semver: str, git_short_sha: str) -> str:
-    """Format a URL- and filesystem-safe release archive prefix (``kaupklo-<semver>-<sha7>``)."""
+    """Format a URL- and filesystem-safe release archive prefix (``nordclaw-<semver>-<sha7>``)."""
     sha = git_short_sha.strip().lower()
     if not _HEX_SHA_RE.match(sha):
         raise ValueError(f"Release builds require a valid hex git SHA, got {git_short_sha!r}")
-    return f"kaupklo-{semver}-{sha[:7]}"
+    return f"nordclaw-{semver}-{sha[:7]}"
 
 
 def validate_release_tag(
@@ -125,7 +125,7 @@ def validate_release_tag(
     expected_semver: str,
     git_short_sha: str | None = None,
 ) -> dict[str, Any]:
-    """Validate that a release tag follows Kaupklo's versioning & Git-hash rule."""
+    """Validate that a release tag follows NordClaw's versioning & Git-hash rule."""
     cleaned = tag.strip()
     match = _RELEASE_TAG_RE.match(cleaned)
     if not match:
@@ -172,7 +172,7 @@ def resolve_release_metadata(
     full_sha = git_sha.strip().lower() if _HEX_SHA_RE.match(git_sha.strip()) else resolve_git_sha(root)
     short_sha = full_sha[:7] if _HEX_SHA_RE.match(full_sha) else "unknown"
     build_id = format_build_id(semver, short_sha)
-    asset_prefix = format_asset_prefix(semver, short_sha) if short_sha != "unknown" else f"kaupklo-{semver}"
+    asset_prefix = format_asset_prefix(semver, short_sha) if short_sha != "unknown" else f"nordclaw-{semver}"
 
     should_publish = False
     release_tag = ""
@@ -277,7 +277,7 @@ def write_build_info(target_path: Path, build_info: BuildInfo) -> Path:
 
 
 def _cli(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Validate and emit Kaupklo release metadata.")
+    parser = argparse.ArgumentParser(description="Validate and emit NordClaw release metadata.")
     parser.add_argument("--ref-type", default="")
     parser.add_argument("--ref-name", default="")
     parser.add_argument("--publish-mode", default="dry_run")

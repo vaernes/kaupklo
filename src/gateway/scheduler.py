@@ -1,4 +1,4 @@
-"""APScheduler weekday heartbeat manager for Kaupklo (Europe/Oslo CET/CEST)."""
+"""APScheduler weekday heartbeat manager for NordClaw (Europe/Oslo CET/CEST)."""
 
 from __future__ import annotations
 

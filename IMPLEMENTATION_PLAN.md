@@ -1,6 +1,6 @@
-# Kaupklo — Implementation Plan & Cutover Checklist
+# NordClaw — Implementation Plan & Cutover Checklist
 
-**Current release:** `0.3.0-beta.2` — All engineering phases (1–6, 4B) and P0/P1/P1-2 safety, fee-model, shadow-lifecycle, and GUI usability fixes are complete and verified offline (`ruff check src tests packaging` + `pytest -q`).
+**Current release:** `0.4.0-beta.1` — All engineering phases (1–6, 4B) and P0/P1/P1-2 safety, fee-model, shadow-lifecycle, multi-exchange, knowledge-archive, and GUI usability fixes are complete and verified offline (`ruff check src tests packaging` + `pytest -q`).
 
 ## Completed Engineering Phases
 
@@ -28,7 +28,7 @@
 - [x] Verified API, scheduler, WebSocket, and UI mount in `tests/test_gateway_and_ui_phase4.py`.
 
 ### Phase 4B — Cross-Platform Desktop App & First-Run Setup Wizard
-- [x] Added PyInstaller spec (`packaging/kaupklo.spec`), build script (`packaging/build_desktop.py`), and multi-OS workflow (`.github/workflows/build-desktop.yml` for Linux, Windows, macOS).
+- [x] Added PyInstaller spec (`packaging/nordclaw.spec`), build script (`packaging/build_desktop.py`), and multi-OS workflow (`.github/workflows/build-desktop.yml` for Linux, Windows, macOS).
 - [x] Built local OS sidecar supervisor (`src/desktop/launcher.py`, `src/desktop/main.py`) and OS Keyring secret isolation (`src/desktop/secrets.py`, `src/desktop/paths.py`), defaulting first-run desktop installs safely to `shadow` mode while keeping Docker Compose for 24/7 headless deployments.
 - [x] Added the 3-step first-run Setup Wizard (`/ui/setup`, `/api/setup/status`, `/api/setup/complete`) and verified end-to-end in `tests/test_desktop_and_setup_phase4b.py`.
 

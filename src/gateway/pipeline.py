@@ -375,7 +375,7 @@ async def run_eod_scan_job(
     if quant_res.ranked_buys or quant_res.mandatory_exits:
         await state.notifier.send(
             AlertEvent(
-                title=f"Kaupklo EOD Scan ({target_run})",
+                title=f"NordClaw EOD Scan ({target_run})",
                 message=(
                     f"Mode={mode} | buys={len(quant_res.ranked_buys)} "
                     f"(confirmed={confirmed_leads}, vetoed={vetoed_leads}) | "
@@ -461,7 +461,7 @@ async def run_open_pricing_job(
     if cycle.staged_intents:
         await state.notifier.send(
             AlertEvent(
-                title=f"Kaupklo Open Pricing ({target_run})",
+                title=f"NordClaw Open Pricing ({target_run})",
                 message=(
                     f"Mode={cycle.execution_mode} | intents={len(cycle.staged_intents)} | "
                     f"reviewed={len(cycle.reviewed_leads)}"

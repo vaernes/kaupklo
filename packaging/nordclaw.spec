@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for building Kaupklo standalone desktop bundles (Win/macOS/Linux)."""
+"""PyInstaller spec for building NordClaw standalone desktop bundles (Win/macOS/Linux)."""
 
 from pathlib import Path
 
@@ -56,7 +56,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="kaupklo",
+    name="nordclaw",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -70,5 +70,5 @@ coll = COLLECT(
     a.datas,
     strip=False,
     upx=False,
-    name="kaupklo",
+    name="nordclaw",
 )
