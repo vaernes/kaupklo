@@ -25,7 +25,12 @@ DEFAULT_ORDER_FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "quantity": ("quantity", "volume", "qty"),
     "price": ("price", "limit_price"),
     "idempotency_key": ("idempotency_key", "client_order_id"),
+    "account_id": ("account_id", "accno", "account", "account_number"),
+    "instrument_type": ("instrument_type", "asset_class", "security_type"),
 }
+
+NORDNET_PLATFORM_MAX_ORDERS_PER_MINUTE = 6
+DEFAULT_ALLOWED_INSTRUMENT_TYPES = ("STOCK", "EQUITY", "SHARE", "AKSJE")
 
 VALID_ORDER_SIDES = {"BUY", "SELL"}
 
@@ -81,6 +86,33 @@ class PolicyEvaluator:
             for canonical, defaults in DEFAULT_ORDER_FIELD_ALIASES.items()
         }
 
+        nn_cfg = policy.get("nordnet_mcp") or {}
+        raw_per_min = nn_cfg.get("max_orders_per_minute", NORDNET_PLATFORM_MAX_ORDERS_PER_MINUTE)
+        per_min = int(raw_per_min) if raw_per_min is not None else NORDNET_PLATFORM_MAX_ORDERS_PER_MINUTE
+        if per_min <= 0 or per_min > NORDNET_PLATFORM_MAX_ORDERS_PER_MINUTE:
+            raise ValueError(
+                f"nordnet_mcp.max_orders_per_minute must be in 1..{NORDNET_PLATFORM_MAX_ORDERS_PER_MINUTE}, "
+                f"got {per_min}"
+            )
+        self.max_orders_per_minute: int = per_min
+
+        raw_sess_hours = nn_cfg.get("session_max_hours", 12.0)
+        self.session_max_hours: float | None = (
+            float(raw_sess_hours) if raw_sess_hours is not None else None
+        )
+        raw_inst_types = nn_cfg.get("allowed_instrument_types")
+        self.allowed_instrument_types: set[str] = {
+            str(t).strip().upper()
+            for t in (
+                raw_inst_types if raw_inst_types is not None else DEFAULT_ALLOWED_INSTRUMENT_TYPES
+            )
+            if str(t).strip()
+        }
+        raw_acct = nn_cfg.get("designated_account_id")
+        self.designated_account_id: str | None = (
+            str(raw_acct).strip() if raw_acct is not None and str(raw_acct).strip() else None
+        )
+
     def resolve_arg(self, args: dict, canonical_field: str):
         for name in self.order_field_aliases.get(canonical_field, (canonical_field,)):
             if name in args and args[name] is not None:
@@ -119,6 +151,20 @@ class PolicyEvaluator:
             )
         return True, "within_price_band"
 
+    def extract_account_id(self, args: dict) -> str | None:
+        raw = self.resolve_arg(args, "account_id")
+        if raw is None:
+            return None
+        cleaned = str(raw).strip()
+        return cleaned or None
+
+    def extract_instrument_type(self, args: dict) -> str | None:
+        raw = self.resolve_arg(args, "instrument_type")
+        if raw is None:
+            return None
+        cleaned = str(raw).strip().upper()
+        return cleaned or None
+
     def evaluate(
         self,
         tool_name: str,
@@ -126,6 +172,8 @@ class PolicyEvaluator:
         *,
         kill_switch_active: bool | None = None,
         orders_today: int = 0,
+        orders_last_minute: int = 0,
+        session_age_hours: float | None = None,
         reference_price: Decimal | None = None,
         enforce_price_band: bool = False,
         seen_idempotency_keys: set[str] | frozenset[str] | None = None,
@@ -148,9 +196,47 @@ class PolicyEvaluator:
         if mode == "direct_llm" and not self.direct_confirmed:
             return PolicyDecision(False, "DENY", "direct_llm_not_confirmed", mode)
 
+        if (
+            session_age_hours is not None
+            and self.session_max_hours is not None
+            and session_age_hours >= self.session_max_hours
+        ):
+            return PolicyDecision(
+                False,
+                "DENY",
+                f"nordnet_session_expired:{session_age_hours:.2f}h>={self.session_max_hours:.1f}h",
+                mode,
+            )
+
         key = self.extract_idempotency_key(args)
         if key and seen_idempotency_keys and key in seen_idempotency_keys:
             return PolicyDecision(False, "DENY", f"duplicate_idempotency_key:{key}", mode)
+
+        if orders_last_minute >= self.max_orders_per_minute:
+            return PolicyDecision(
+                False,
+                "DENY",
+                f"per_minute_order_limit_reached:{orders_last_minute}/{self.max_orders_per_minute}",
+                mode,
+            )
+
+        acct_id = self.extract_account_id(args)
+        if self.designated_account_id is not None and acct_id is not None and acct_id != self.designated_account_id:
+            return PolicyDecision(
+                False,
+                "DENY",
+                f"account_not_designated_agent_account:{acct_id}",
+                mode,
+            )
+
+        inst_type = self.extract_instrument_type(args)
+        if inst_type is not None and self.allowed_instrument_types and inst_type not in self.allowed_instrument_types:
+            return PolicyDecision(
+                False,
+                "DENY",
+                f"instrument_type_not_allowed:{inst_type}",
+                mode,
+            )
 
         if mode == "direct_llm":
             return self._evaluate_direct(args, orders_today, reference_price=reference_price)

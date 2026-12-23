@@ -36,6 +36,11 @@ from src.gateway.icm import (
     sanitize_ticker,
 )
 from src.gateway.llm_router import OpenAIRouter
+from src.gateway.mcp_inspector import (
+    compute_session_status,
+    inspect_mcp_connection,
+    read_session_metadata,
+)
 from src.gateway.notifications import (
     AlertEvent,
     Notifier,
@@ -66,6 +71,11 @@ ROLE_MAP: dict[str, AgentRole] = {
     "trade_manager": "trader",
     "direct_trader": "direct",
 }
+
+
+class McpSessionRefreshRequest(BaseModel):
+    nordnet_mcp_token: str | None = Field(default=None, max_length=512)
+    designated_account_id: str | None = Field(default=None, max_length=64)
 
 
 class KillSwitchRequest(BaseModel):
@@ -668,13 +678,15 @@ def create_app(
         atomic_write_text(gw.policy_path, yaml.safe_dump(raw_pol, sort_keys=False))
         gw.sync_cost_model()
 
+        now_iso = datetime.now(UTC).isoformat()
         marker = gw.effective_setup_marker()
         marker_payload = {
-            "completed_at": datetime.now(UTC).isoformat(),
+            "completed_at": now_iso,
             "broker_mode": req.broker_mode,
             "nordnet_mcp_url": req.nordnet_mcp_url.strip()
             if req.broker_mode == "nordnet_mcp" and req.nordnet_mcp_url
             else None,
+            "session_started_at": now_iso if req.broker_mode == "nordnet_mcp" else None,
         }
         atomic_write_text(marker, json.dumps(marker_payload, indent=2) + "\n")
 
@@ -802,6 +814,47 @@ def create_app(
         policy = load_retention_policy(ret_path)
         pruned = store.prune(policy, workspace_dir=gw.workspace_dir)
         return {"indexed_manual": indexed, "pruned": pruned, "stats": store.stats(policy)}
+
+    @application.get("/api/mcp/inspect")
+    async def mcp_inspect() -> dict[str, Any]:
+        return await inspect_mcp_connection(gw)
+
+    @application.post("/api/mcp/session/refresh")
+    def refresh_mcp_session(req: McpSessionRefreshRequest) -> dict[str, Any]:
+        # Token stays strictly in OS Keyring / SecretStore (never in gateway env or disk files).
+        if req.nordnet_mcp_token and req.nordnet_mcp_token.strip() and gw.secret_store is not None:
+            gw.secret_store.set_secret("NORDNET_MCP_TOKEN", req.nordnet_mcp_token.strip())
+
+        raw_pol = gw.load_policy()
+        if req.designated_account_id is not None:
+            nn_cfg = dict(raw_pol.get("nordnet_mcp") or {})
+            cleaned_acc = req.designated_account_id.strip()
+            nn_cfg["designated_account_id"] = cleaned_acc or None
+            raw_pol["nordnet_mcp"] = nn_cfg
+            atomic_write_text(gw.policy_path, yaml.safe_dump(raw_pol, sort_keys=False))
+
+        marker = gw.effective_setup_marker()
+        existing = read_session_metadata(marker)
+        now_iso = datetime.now(UTC).isoformat()
+        payload: dict[str, Any] = {}
+        if marker.exists():
+            try:
+                loaded = json.loads(marker.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    payload.update(loaded)
+            except (OSError, ValueError):
+                pass
+        payload.setdefault("broker_mode", existing["broker_mode"])
+        payload["session_started_at"] = now_iso
+        atomic_write_text(marker, json.dumps(payload, indent=2) + "\n")
+
+        nn_pol = raw_pol.get("nordnet_mcp") or {}
+        max_h = float(nn_pol.get("session_max_hours", 12.0))
+        return compute_session_status(
+            broker_mode=str(payload.get("broker_mode", "paper")),
+            session_started_at=now_iso,
+            session_max_hours=max_h,
+        )
 
     @application.websocket("/ws/console")
     async def agent_console_ws(websocket: WebSocket) -> None:

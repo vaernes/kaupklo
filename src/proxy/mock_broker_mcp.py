@@ -80,7 +80,48 @@ def build_mock_broker_mcp(
         return {
             "cash_nok": float(state.cash_nok),
             "currency": "NOK",
-            "account_type": "paper",
+            "account_type": "isolated_agent_paper",
+        }
+
+    @mcp.tool
+    def get_transactions() -> list[dict[str, Any]]:
+        """Read-only transaction history (mirrors Nordnet MCP Leserettigheter)."""
+        return list(state.orders)
+
+    @mcp.tool
+    def get_portfolio_exposure() -> dict[str, Any]:
+        """Read-only sector & regional exposure summary (mirrors Nordnet MCP Leserettigheter)."""
+        sector_map = {
+            "EQNR": ("Energy", "NO"),
+            "DNB": ("Financials", "NO"),
+            "KOG": ("Industrials / Defense", "NO"),
+            "MOWI": ("Consumer Staples / Seafood", "NO"),
+            "ORK": ("Consumer Staples", "NO"),
+            "TEL": ("Telecom", "NO"),
+            "TSLA": ("Consumer Discretionary", "US"),
+        }
+        total_pos_nok = Decimal(0)
+        by_sector: dict[str, Decimal] = {}
+        by_region: dict[str, Decimal] = {}
+        for sym, qty in state.positions.items():
+            if qty <= 0:
+                continue
+            val = state.quotes.get(sym, Decimal(0)) * Decimal(qty)
+            total_pos_nok += val
+            sec, reg = sector_map.get(sym, ("Other", "Global"))
+            by_sector[sec] = by_sector.get(sec, Decimal(0)) + val
+            by_region[reg] = by_region.get(reg, Decimal(0)) + val
+        total_equity = state.cash_nok + total_pos_nok
+        denom = total_equity if total_equity > 0 else Decimal(1)
+        return {
+            "total_equity_nok": float(total_equity),
+            "cash_pct": round(float((state.cash_nok / denom) * Decimal(100)), 2),
+            "sector_pct": {
+                k: round(float((v / denom) * Decimal(100)), 2) for k, v in sorted(by_sector.items())
+            },
+            "region_pct": {
+                k: round(float((v / denom) * Decimal(100)), 2) for k, v in sorted(by_region.items())
+            },
         }
 
     @mcp.tool

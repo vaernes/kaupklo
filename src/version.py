@@ -1,10 +1,10 @@
 """Single-source release versioning and Git-hash build ID helpers for NordClaw.
 
 Versioning rule:
-- Source of truth is ``pyproject.toml`` (PEP 440, e.g. ``0.4.0b1`` -> SemVer ``0.4.0-beta.1``).
+- Source of truth is ``pyproject.toml`` (PEP 440, e.g. ``1.0.0b1`` -> SemVer ``1.0.0-beta.1``).
 - Every build carries the 7-character Git commit SHA as its build ID:
-  - SemVer build metadata (app, ``/api/health``, ``BUILD_INFO.json``): ``0.4.0-beta.1+<sha7>``
-  - URL-safe release archive prefix: ``nordclaw-0.4.0-beta.1-<sha7>``
+  - SemVer build metadata (app, ``/api/health``, ``BUILD_INFO.json``): ``1.0.0-beta.1+<sha7>``
+  - URL-safe release archive prefix: ``nordclaw-1.0.0-beta.1-<sha7>``
 - Release tags must match ``pyproject.toml`` using either:
   - ``vMAJOR.MINOR.PATCH`` (stable)
   - ``vMAJOR.MINOR.PATCH-(alpha|beta|rc).N`` (pre-release)
@@ -34,7 +34,7 @@ _RELEASE_TAG_RE = re.compile(
     r"^v(?P<base>\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)(?:-(?P<hash>[0-9a-f]{7}))?$"
 )
 _HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
-_FALLBACK_PEP440 = "0.4.0b1"
+_FALLBACK_PEP440 = "1.0.0b1"
 
 
 @dataclass(frozen=True)
@@ -49,7 +49,7 @@ class BuildInfo:
 
 
 def pep440_to_semver(pep440_version: str) -> str:
-    """Convert a NordClaw PEP 440 version string (e.g. ``0.4.0b1``) to SemVer (``0.4.0-beta.1``)."""
+    """Convert a NordClaw PEP 440 version string (e.g. ``1.0.0b1``) to SemVer (``1.0.0-beta.1``)."""
     cleaned = pep440_version.strip()
     match = _PEP440_RE.match(cleaned)
     if not match:

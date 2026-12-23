@@ -29,7 +29,7 @@ sources:
     base_url: "https://data.sec.gov"
     tickers_url: "https://www.sec.gov/files/company_tickers.json"
     user_agent_env: "SEC_EDGAR_USER_AGENT"
-    default_user_agent: "NordClaw/0.4 (self-hosted-workbench)"
+    default_user_agent: "NordClaw/1.0 (self-hosted-workbench)"
     exchanges: ["XNAS", "XNYS"]
     requires_api_key: false
     enabled: true

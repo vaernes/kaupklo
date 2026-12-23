@@ -388,9 +388,23 @@ def test_ci_workflow_and_readme_badges() -> None:
         "python-3.12%2B",
         "Linux%20%7C%20Windows%20%7C%20macOS",
         "OpenAI--Compatible",
+        "GPL--3.0--only",
         "ruff",
     ):
         assert expected in readme, f"Missing README badge fragment: {expected}"
+
+    # GitHub community health & license standards
+    license_file = REPO_ROOT / "LICENSE"
+    assert license_file.exists()
+    assert "GNU GENERAL PUBLIC LICENSE" in license_file.read_text(encoding="utf-8")
+    assert "Version 3, 29 June 2007" in license_file.read_text(encoding="utf-8")
+    for community_doc in (
+        "SECURITY.md",
+        "CONTRIBUTING.md",
+        "CODE_OF_CONDUCT.md",
+        "docs/NORDNET_MCP_BETA.md",
+    ):
+        assert (REPO_ROOT / community_doc).exists(), f"Missing {community_doc}"
 
 
 def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> None:
@@ -409,7 +423,7 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
     )
 
     _, cur_ver = read_pyproject_version(REPO_ROOT)
-    assert cur_ver == "0.4.0-beta.1"
+    assert cur_ver == "1.0.0-beta.1"
 
     script_path = REPO_ROOT / "packaging" / "build_desktop.py"
     spec = importlib.util.spec_from_file_location("nordclaw_build_desktop", script_path)
@@ -420,7 +434,7 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
     write_sha256_sums = build_desktop_mod.write_sha256_sums
 
     # Version & git-hash ID rules
-    assert pep440_to_semver("0.4.0b1") == "0.4.0-beta.1"
+    assert pep440_to_semver("1.0.0b1") == "1.0.0-beta.1"
     assert pep440_to_semver("1.0.0rc1") == "1.0.0-rc.1"
     assert pep440_to_semver("1.2.3") == "1.2.3"
     assert format_build_id(cur_ver, "b1f5144") == f"{cur_ver}+b1f5144"
@@ -434,7 +448,7 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
     assert ok_hash_tag["is_prerelease"] is True
 
     with pytest.raises(ValueError, match="does not match pyproject.toml"):
-        validate_release_tag("v0.4.0-beta.9", cur_ver, git_short_sha=sample_sha)
+        validate_release_tag("v1.0.0-beta.9", cur_ver, git_short_sha=sample_sha)
     with pytest.raises(ValueError, match="does not match HEAD commit"):
         validate_release_tag(f"v{cur_ver}-deadbee", cur_ver, git_short_sha=sample_sha)
     with pytest.raises(ValueError, match="Invalid release tag"):

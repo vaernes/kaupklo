@@ -2,14 +2,17 @@
 
 [![CI](https://github.com/vaernes/nordclaw/actions/workflows/ci.yml/badge.svg)](https://github.com/vaernes/nordclaw/actions/workflows/ci.yml)
 [![Desktop Builds](https://github.com/vaernes/nordclaw/actions/workflows/build-desktop.yml/badge.svg)](https://github.com/vaernes/nordclaw/actions/workflows/build-desktop.yml)
-[![Version](https://img.shields.io/badge/version-0.4.0--beta.1-orange)](https://github.com/vaernes/nordclaw/releases)
+[![Version](https://img.shields.io/badge/version-1.0.0--beta.1-orange)](https://github.com/vaernes/nordclaw/releases)
 [![Python](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey)](#option-1--desktop-app-no-docker--no-python)
 [![Safety Mode](https://img.shields.io/badge/default%20mode-shadow%20%2F%20guarded__approval-2ea44f)](config/policy.yaml)
 [![LLM](https://img.shields.io/badge/LLM-OpenAI--Compatible-6f42c1)](config/providers.yaml)
+[![License: GPL v3](https://img.shields.io/badge/License-GPL--3.0--only-blue.svg)](LICENSE)
 [![Code Style: Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
-**NordClaw** (`0.4.0-beta.1`) — combining **Nord** (rooted in Nordic markets and Nordnet MCP, designed to expand across global broker MCPs) + **Claw** (English for Norwegian *klo*, a direct nod to OpenClaw & TradeClaw) — is a self-hosted, model-agnostic stock market monitoring and trading workbench for **Nordic, US, and European exchanges**. It pairs deterministic quantitative rules and fail-closed broker policy enforcement with plain-text **ICM (Interpretable Context Methodology)** memory, an **SQLite FTS5 Market Knowledge Archive**, and an **Honest Outcome Ledger**.
+**NordClaw** (`1.0.0-beta.1`) — combining **Nord** (rooted in Nordic markets and Nordnet MCP, designed to expand across global broker MCPs) + **Claw** (English for Norwegian *klo*, a direct nod to OpenClaw & TradeClaw) — is a self-hosted, model-agnostic stock market monitoring and trading workbench for **Nordic, US, and European exchanges**. It pairs deterministic quantitative rules and fail-closed broker policy enforcement with plain-text **ICM (Interpretable Context Methodology)** memory, an **SQLite FTS5 Market Knowledge Archive**, and an **Honest Outcome Ledger**.
+
+> **Official Nordnet MCP Beta Ready:** NordClaw integrates exclusively with the **Official Nordnet MCP** standard (zero unofficial cookie scraping) and enforces Nordnet's published beta guardrails client-side—read-only `shadow` default, *Manuell godkjenning* (`guarded_approval`), `<= 5 orders/min` client rate limiter (under Nordnet's 6/min ceiling), `12h` session TTL tracking, Phase-1 stock-only filtering, isolated agent-account ID pinning, and a live MCP Schema Inspector. See **[docs/NORDNET_MCP_BETA.md](docs/NORDNET_MCP_BETA.md)** for the full security & compliance brief.
 
 ![NordClaw Control UI — Honest Outcome Ledger & Nordnet Fee Models](docs/screenshots/honest-outcome-ledger.png)
 
@@ -76,7 +79,7 @@ Download the prebuilt archive for your platform directly from **[GitHub Releases
 | **macOS (Apple Silicon)** | `nordclaw-<ver>-<sha>-macos-arm64.tar.gz` | `tar -xzf nordclaw-*-macos-arm64.tar.gz && ./nordclaw/nordclaw` |
 | **Checksums** | `SHA256SUMS.txt` | Verify with `sha256sum -c SHA256SUMS.txt` (or `shasum -a 256 -c`) |
 
-> **Release Versioning Rule:** `pyproject.toml` is the single version source (e.g. `0.4.0b1` → `0.4.0-beta.1`). Every release build stamps the 7-character Git commit hash as its build ID (`<ver>+<sha>` in `BUILD_INFO.json` and `/api/health`, and `nordclaw-<ver>-<sha>-<platform>` in download filenames). Release tags must match `pyproject.toml` (`vMAJOR.MINOR.PATCH`, `vMAJOR.MINOR.PATCH-(alpha|beta|rc).N`, or commit-pinned `v<ver>-<sha>`).
+> **Release Versioning Rule:** `pyproject.toml` is the single version source (e.g. `1.0.0b1` → `1.0.0-beta.1`). Every release build stamps the 7-character Git commit hash as its build ID (`<ver>+<sha>` in `BUILD_INFO.json` and `/api/health`, and `nordclaw-<ver>-<sha>-<platform>` in download filenames). Release tags must match `pyproject.toml` (`vMAJOR.MINOR.PATCH`, `vMAJOR.MINOR.PATCH-(alpha|beta|rc).N`, or commit-pinned `v<ver>-<sha>`).
 
 On launch, NordClaw starts three isolated local sidecar processes (`paper-mcp`, `nordclaw-guard`, and `nordclaw-gateway`) bound strictly to `127.0.0.1`, stores API keys and broker tokens in your OS Keyring, and opens the 3-step **Setup Wizard** at `http://127.0.0.1:8000/ui/setup` defaulting safely to `shadow` mode.
 
@@ -118,9 +121,17 @@ Before connecting live Nordnet credentials, run at least **20 real trading days 
 
 ## Documentation
 
+- [docs/NORDNET_MCP_BETA.md](docs/NORDNET_MCP_BETA.md) — Official Nordnet MCP Beta security alignment, 1-to-1 guardrail matrix, Day-1 onboarding, and beta application brief.
 - [ARCHITECTURE.md](ARCHITECTURE.md) — System topology, daily pipeline, deployment modes, and UI workspaces.
 - [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) — Completed phases (1–6, 4B) and operator live-cutover checklist.
 - [workspace/CONTEXT.md](workspace/CONTEXT.md) — ICM memory layout, selective loading rules, and dossier conventions.
+- [SECURITY.md](SECURITY.md) & [CONTRIBUTING.md](CONTRIBUTING.md) — Vulnerability reporting policy, safety invariants, and contributor guidelines.
 - [GEMINI.md](GEMINI.md) & [AGENTS.md](AGENTS.md) — Engineering standards, directory ownership, and safety invariants.
 
 > **Security Note:** Keep the Web Control UI and Gateway bound to `127.0.0.1`. Use Tailscale or an SSH tunnel for remote access rather than exposing port `8000` directly to the internet.
+
+## License & Disclaimer
+
+Licensed under the **[GNU General Public License v3.0 only (`GPL-3.0-only`)](LICENSE)**.
+
+> **Not Financial Advice:** NordClaw is open-source research and trading-workbench software provided **as-is, without warranty of any kind**. Trading equities involves risk of capital loss; you are solely responsible for your brokerage configuration, risk parameters, and order approvals.

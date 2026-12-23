@@ -1,11 +1,14 @@
 [build-system]
-requires = ["setuptools>=69.0"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "nordclaw"
-version = "0.4.0b1"
+version = "1.0.0b1"
 description = "NordClaw: self-hosted OpenClaw-style stock workbench with ICM memory, Honest Outcome Ledger, guarded and direct LLM execution modes, and fail-closed FastMCP broker proxy."
+readme = "README.md"
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "apscheduler>=3.10.4",
@@ -32,6 +35,12 @@ dependencies = [
 nordclaw = "src.desktop.main:main"
 nordclaw-guard = "src.proxy.nordnet_guard:main"
 nordclaw-gateway = "src.gateway.app:main"
+
+[project.urls]
+Homepage = "https://github.com/vaernes/nordclaw"
+Repository = "https://github.com/vaernes/nordclaw"
+Issues = "https://github.com/vaernes/nordclaw/issues"
+Security = "https://github.com/vaernes/nordclaw/blob/master/SECURITY.md"
 
 [project.optional-dependencies]
 desktop = [

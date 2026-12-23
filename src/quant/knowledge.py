@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import re
 import shutil
 import sqlite3
@@ -20,15 +21,17 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import numpy as np
-import pandas as pd
 import yaml
 
 from src.quant.exchanges import ExchangeRegistry
-from src.quant.ingest import NewsAnnouncement, canonical_ticker
-from src.quant.trend_engine import add_core_indicators
+from src.quant.ingest import canonical_ticker
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+    from src.quant.ingest import NewsAnnouncement
 
 logger = logging.getLogger(__name__)
 
@@ -270,6 +273,8 @@ class MarketKnowledgeStore:
         """Store compact daily price & quantitative indicator summary rows per ticker."""
         if not ohlcv_by_ticker:
             return 0
+        from src.quant.trend_engine import add_core_indicators
+
         now_iso = datetime.now(UTC).isoformat()
         hashes = ticker_hashes or {}
         count = 0
@@ -293,7 +298,7 @@ class MarketKnowledgeStore:
                 def _opt(val: Any) -> float | None:
                     try:
                         f = float(val)
-                        return None if np.isnan(f) else round(f, 4)
+                        return None if math.isnan(f) else round(f, 4)
                     except (ValueError, TypeError):
                         return None
 

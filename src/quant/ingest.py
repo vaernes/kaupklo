@@ -353,7 +353,7 @@ def fetch_newsweb_message_body(
     owns_client = client is None
     http = client or httpx.Client(
         timeout=timeout,
-        headers={"User-Agent": "NordClaw/0.4", "Accept": "application/json"},
+        headers={"User-Agent": "NordClaw/1.0", "Accept": "application/json"},
     )
     try:
         url = f"{api_base.rstrip('/')}/v1/newsreader/message"
@@ -396,7 +396,7 @@ def hydrate_newsweb_bodies(
     owns_client = client is None
     http = client or httpx.Client(
         timeout=timeout,
-        headers={"User-Agent": "NordClaw/0.4", "Accept": "application/json"},
+        headers={"User-Agent": "NordClaw/1.0", "Accept": "application/json"},
     )
     fetched_counts: dict[str, int] = {}
     hydrated: list[NewsAnnouncement] = []
@@ -532,7 +532,7 @@ def fetch_newsweb_announcements(
     owns_client = client is None
     http = client or httpx.Client(
         timeout=timeout,
-        headers={"User-Agent": "NordClaw/0.4", "Accept": "application/json"},
+        headers={"User-Agent": "NordClaw/1.0", "Accept": "application/json"},
     )
     try:
         base_url = (

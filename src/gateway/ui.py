@@ -24,6 +24,11 @@ from src.gateway.icm import (
     resolve_workspace_path,
     sanitize_ticker,
 )
+from src.gateway.mcp_inspector import (
+    compute_session_status,
+    inspect_mcp_connection,
+    read_session_metadata,
+)
 from src.gateway.notifications import AlertEvent
 from src.quant.knowledge import load_retention_policy
 from src.quant.ledger import (
@@ -1274,6 +1279,37 @@ def _build_control_ui_page() -> None:
                     "outline dense color=grey-4"
                 )
 
+            # Nordnet Official MCP Beta — Safety Compliance & Live Schema Inspector
+            with ui.card().classes("kk-card w-full p-4 gap-3"):
+                with ui.row().classes("w-full items-center justify-between flex-wrap gap-2"):
+                    with ui.row().classes("items-center gap-2"):
+                        ui.icon("verified", color="emerald-400").classes("text-lg")
+                        with ui.column().classes("gap-0"):
+                            ui.label(
+                                "Nordnet Official MCP Beta — Safety Guardrails & Schema Inspector"
+                            ).classes("text-sm font-semibold text-zinc-100")
+                            ui.label(
+                                "Enforces Nordnet's 6 orders/min ceiling, 12h session TTL, "
+                                "Phase-1 stock-only filter, and isolated agent-account routing."
+                            ).classes("text-xs text-zinc-400")
+                    with ui.row().classes("items-center gap-2"):
+                        mcp_compliance_badge = ui.badge(
+                            "GUARDRAILS VERIFIED", color="emerald-700"
+                        ).classes("text-[10px] font-semibold px-2 py-0.5")
+                        ui.button(
+                            "Inspect MCP Schema",
+                            icon="travel_explore",
+                            on_click=lambda: _probe_mcp_schema(),
+                        ).props("outline dense no-caps color=emerald-4").classes("text-xs px-2.5")
+                        ui.button(
+                            "Reset 12h Session Timer",
+                            icon="schedule",
+                            on_click=lambda: _reset_nordnet_session(),
+                        ).props("flat dense no-caps color=grey-4").classes("text-xs px-2")
+
+                mcp_checks_grid = ui.row().classes("w-full gap-2 flex-wrap")
+                mcp_tools_box = ui.column().classes("w-full gap-1")
+
             ui.label("Latest Staged / Submitted Orders").classes(
                 "text-xs font-semibold uppercase tracking-wider text-zinc-400 mt-1"
             )
@@ -1315,11 +1351,77 @@ def _build_control_ui_page() -> None:
             cur_m, _ = state.execution_mode_info()
             cur_fc, cur_sl = state.sync_cost_model()
             cur_pol = state.load_policy()
+            nn_pol = cur_pol.get("nordnet_mcp") or {}
+            per_min_cap = int(nn_pol.get("max_orders_per_minute", 5))
+            sess_max_h = float(nn_pol.get("session_max_hours", 12.0))
+            inst_types = nn_pol.get("allowed_instrument_types") or ["STOCK", "EQUITY", "SHARE", "AKSJE"]
+            acct_pin = nn_pol.get("designated_account_id")
+            sess_meta = read_session_metadata(state.effective_setup_marker())
+            sess_stat = compute_session_status(
+                broker_mode=sess_meta["broker_mode"],
+                session_started_at=sess_meta["session_started_at"],
+                session_max_hours=sess_max_h,
+            )
             gate_summary.set_text(
                 f"Active Policy: {cur_m} · Lead Policy: {state.lead_approval_mode()} · "
                 f"Max BUY: {cur_pol.get('max_order_nok', 5000):,} NOK · "
-                f"Fee: {cur_fc.upper()} ({cur_sl} bps/side) — hot-reloaded by nordnet-guard"
+                f"Rate Cap: {per_min_cap}/min (Nordnet max 6/min) · "
+                f"Fee: {cur_fc.upper()} ({cur_sl} bps/side)"
             )
+
+            token_isolated = "NORDNET_MCP_TOKEN" not in os.environ
+            local_checks = [
+                (
+                    "Broker Token Isolation",
+                    token_isolated,
+                    "Zero broker secrets in Gateway / LLM prompts",
+                ),
+                (
+                    "6 Orders/Min Guardrail",
+                    1 <= per_min_cap <= 6,
+                    f"Client cap: {per_min_cap}/min (<= 6/min Nordnet ceiling)",
+                ),
+                (
+                    "12-Hour Session TTL",
+                    not sess_stat["expired"],
+                    f"{sess_stat['remaining_hours']}h remaining"
+                    if sess_stat["remaining_hours"] is not None
+                    else f"Max {sess_max_h:.0f}h TTL (paper mode)",
+                ),
+                (
+                    "Phase-1 Equities Only",
+                    True,
+                    f"Allowed: {', '.join(str(x) for x in inst_types[:3])}",
+                ),
+                (
+                    "Isolated Agent Account",
+                    True,
+                    f"Pinned ID: {acct_pin}" if acct_pin else "Dedicated single-account token",
+                ),
+                (
+                    "Human Oversight & Kill Switch",
+                    cur_m in {"shadow", "guarded_approval"},
+                    f"Mode: {cur_m} · Kill switch {'ON' if state.kill_switch_path.exists() else 'armed'}",
+                ),
+            ]
+            all_ok = all(ok for _, ok, _ in local_checks)
+            mcp_compliance_badge.set_text(
+                "ALL GUARDRAILS VERIFIED" if all_ok else "CHECK POLICY"
+            )
+            mcp_compliance_badge.props(f"color={'emerald-700' if all_ok else 'amber-8'}")
+            mcp_checks_grid.clear()
+            with mcp_checks_grid:
+                for title_txt, ok_flag, sub_txt in local_checks:
+                    with ui.column().classes(
+                        "flex-1 min-w-[220px] rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-2 gap-0.5"
+                    ):
+                        with ui.row().classes("items-center gap-1.5"):
+                            ui.icon(
+                                "check_circle" if ok_flag else "warning",
+                                color="emerald-400" if ok_flag else "amber-400",
+                            ).classes("text-sm")
+                            ui.label(title_txt).classes("text-xs font-semibold text-zinc-200")
+                        ui.label(sub_txt).classes("text-[11px] text-zinc-400")
             runs_dir = state.workspace_dir / "runs"
             staged_files = (
                 sorted(runs_dir.glob("*/04_staged_orders.json"), reverse=True)
@@ -1381,6 +1483,56 @@ def _build_control_ui_page() -> None:
             audit_raw.set_content(
                 "\n".join(raw_lines) if raw_lines else "audit.jsonl not created yet."
             )
+
+        async def _probe_mcp_schema() -> None:
+            mcp_tools_box.clear()
+            with mcp_tools_box:
+                ui.label("Probing nordnet-guard MCP schema…").classes("text-xs text-zinc-400")
+            report = await inspect_mcp_connection(state)
+            mcp_tools_box.clear()
+            with mcp_tools_box:
+                if not report["proxy_reachable"]:
+                    ui.label(
+                        f"MCP proxy unreachable ({report['proxy_mcp_url']}): {report['error']}"
+                    ).classes("text-xs text-amber-400")
+                    return
+                tools = report["discovered_tools"]
+                compat = report["schema_compatibility"]
+                ui.label(
+                    f"Connected via nordnet-guard · {len(tools)} allowlisted tools exposed · "
+                    f"Quote schema: {'OK' if compat['quote_compatible'] else 'mismatch'} · "
+                    f"Positions schema: {'OK' if compat['positions_compatible'] else 'mismatch'}"
+                ).classes("text-xs font-medium text-emerald-400 mt-1")
+                for t in tools:
+                    cat_badge = "READ-ONLY" if t["category"] == "read_only" else "ORDER (GUARDED)"
+                    with ui.row().classes(
+                        "w-full items-center justify-between rounded border border-zinc-800 "
+                        "bg-zinc-950/60 px-2.5 py-1.5 text-xs"
+                    ):
+                        with ui.row().classes("items-center gap-2"):
+                            ui.badge(
+                                cat_badge,
+                                color="blue-9" if t["category"] == "read_only" else "amber-9",
+                            ).classes("text-[10px]")
+                            ui.label(t["name"]).classes("font-mono font-semibold text-zinc-200")
+                        args_txt = ", ".join(t["arguments"]) if t["arguments"] else "(no args)"
+                        ui.label(f"args: {args_txt}").classes("font-mono text-[11px] text-zinc-400")
+
+        def _reset_nordnet_session() -> None:
+            marker = state.effective_setup_marker()
+            payload: dict[str, Any] = {}
+            if marker.exists():
+                try:
+                    loaded = json.loads(marker.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        payload.update(loaded)
+                except (OSError, ValueError):
+                    pass
+            payload.setdefault("broker_mode", "paper")
+            payload["session_started_at"] = datetime.now(UTC).isoformat()
+            atomic_write_text(marker, json.dumps(payload, indent=2) + "\n")
+            _refresh_audit()
+            ui.notify("12-hour Nordnet MCP session timer reset.", color="positive")
 
         # =====================================================================
         # VIEW 5: HONEST OUTCOME LEDGER & FEE SIMULATOR

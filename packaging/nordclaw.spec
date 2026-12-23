@@ -22,6 +22,7 @@ hiddenimports = [
     "src.proxy.mock_broker_mcp",
     "src.proxy.nordnet_guard",
     "src.gateway.app",
+    "src.gateway.mcp_inspector",
     "src.gateway.ui",
     "src.quant.exchanges",
     "src.quant.news_sources",

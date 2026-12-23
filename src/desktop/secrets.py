@@ -110,6 +110,7 @@ def build_guard_env(
         {
             "POLICY_PATH": str(paths.policy_path),
             "AUDIT_PATH": str(paths.audit_path),
+            "NORDCLAW_SETUP_MARKER": str(paths.setup_marker_path),
             "NORDNET_MCP_URL": upstream_url,
             "NORDNET_MCP_TOKEN": secrets.get_secret("NORDNET_MCP_TOKEN") or "local-paper-token",
             "PROXY_TRANSPORT": "http",

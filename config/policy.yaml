@@ -54,17 +54,39 @@ read_only_tools:
   - get_positions
   - get_account_balance
   - get_quote
+  - get_transactions
+  - get_portfolio_exposure
 
 order_tools:
   - place_order
+
+# --- Official Nordnet MCP Beta Guardrails ---
+# Mirrors Nordnet's official MCP beta platform rules client-side:
+#   - max_orders_per_minute: <= 6 (Nordnet platform limit is 6 orders/minute; 5 leaves a 1-order buffer)
+#   - session_max_hours: 12.0     (Nordnet sessions auto-terminate after 12 hours)
+#   - allowed_instrument_types    (Phase 1 beta is equities/stocks only; ETFs & funds deferred)
+#   - designated_account_id       (Optional isolated Nordnet agent account ID pin; null = single-account token)
+nordnet_mcp:
+  max_orders_per_minute: 5
+  session_max_hours: 12.0
+  allowed_instrument_types:
+    - STOCK
+    - EQUITY
+    - SHARE
+    - AKSJE
+  designated_account_id: null
 
 # Configurable tool & argument schema mapping for Nordnet MCP Beta cutover
 broker_schema:
   quote_tool: "get_quote"
   quote_ticker_arg: "ticker"
+  positions_tool: "get_positions"
   order_field_aliases:
     ticker: ["ticker", "symbol", "instrument_id"]
+    side: ["side", "action", "direction"]
     order_type: ["order_type", "type"]
     quantity: ["quantity", "volume", "qty"]
     price: ["price", "limit_price"]
     idempotency_key: ["idempotency_key", "client_order_id"]
+    account_id: ["account_id", "accno", "account", "account_number"]
+    instrument_type: ["instrument_type", "asset_class", "security_type"]

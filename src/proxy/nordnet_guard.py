@@ -195,9 +195,33 @@ class TradingPolicyMiddleware(Middleware):
         self._custom_position_fetcher = position_fetcher
         self.audit_path = audit_path or Path(os.environ.get("AUDIT_PATH", str(DEFAULT_AUDIT_PATH)))
         self._lock = asyncio.Lock()
+        self._session_started_at_env = os.environ.get("NORDNET_SESSION_STARTED_AT", "").strip()
         self._quote_fetcher: QuoteFetcher | None = None
         self._position_fetcher: PositionFetcher | None = None
         self._rebuild_fetchers()
+
+    def _current_session_age_hours(self) -> float | None:
+        raw = self._session_started_at_env or os.environ.get("NORDNET_SESSION_STARTED_AT", "").strip()
+        if not raw and self._policy_path is not None:
+            marker_env = os.environ.get("NORDCLAW_SETUP_MARKER", "").strip()
+            marker = Path(marker_env) if marker_env else (self._policy_path.parent / "setup_complete.json")
+            if marker.exists():
+                try:
+                    meta = json.loads(marker.read_text(encoding="utf-8"))
+                    if isinstance(meta, dict) and meta.get("broker_mode") == "nordnet_mcp":
+                        raw = str(meta.get("session_started_at") or "").strip()
+                except (OSError, ValueError):
+                    raw = ""
+        if not raw:
+            return None
+        try:
+            started = datetime.fromisoformat(raw)
+            if started.tzinfo is None:
+                started = started.replace(tzinfo=UTC)
+            delta = (datetime.now(UTC) - started.astimezone(UTC)).total_seconds() / 3600.0
+            return max(0.0, delta)
+        except ValueError:
+            return None
 
     def _rebuild_fetchers(self) -> None:
         self._quote_fetcher = self._custom_quote_fetcher or (
@@ -269,11 +293,13 @@ class TradingPolicyMiddleware(Middleware):
         with self.audit_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
-    def _scan_audit(self) -> tuple[int, set[str]]:
+    def _scan_audit(self) -> tuple[int, int, set[str]]:
         if not self.audit_path.exists():
-            return 0, set()
-        today_oslo = datetime.now(OSLO_TZ).date()
+            return 0, 0, set()
+        now_utc = datetime.now(UTC)
+        today_oslo = now_utc.astimezone(OSLO_TZ).date()
         orders_today = 0
+        orders_last_minute = 0
         seen_keys: set[str] = set()
         with self.audit_path.open("r", encoding="utf-8") as fh:
             for line in fh:
@@ -288,7 +314,13 @@ class TradingPolicyMiddleware(Middleware):
                 raw_ts = str(row.get("ts", ""))
                 if raw_ts:
                     try:
-                        is_same_day = datetime.fromisoformat(raw_ts).astimezone(OSLO_TZ).date() == today_oslo
+                        parsed_ts = datetime.fromisoformat(raw_ts)
+                        if parsed_ts.tzinfo is None:
+                            parsed_ts = parsed_ts.replace(tzinfo=UTC)
+                        is_same_day = parsed_ts.astimezone(OSLO_TZ).date() == today_oslo
+                        age_sec = (now_utc - parsed_ts.astimezone(UTC)).total_seconds()
+                        if 0.0 <= age_sec <= 60.0:
+                            orders_last_minute += 1
                     except ValueError:
                         is_same_day = raw_ts.startswith(today_oslo.isoformat())
                 # Verified position-closing SELL exits in guarded_approval do not consume BUY quota.
@@ -303,7 +335,7 @@ class TradingPolicyMiddleware(Middleware):
                     key = self.evaluator.extract_idempotency_key(row_args)
                 if key is not None and str(key).strip():
                     seen_keys.add(str(key).strip())
-        return orders_today, seen_keys
+        return orders_today, orders_last_minute, seen_keys
 
     async def on_list_tools(self, context: MiddlewareContext, call_next):
         self._ensure_fresh_policy()
@@ -337,7 +369,8 @@ class TradingPolicyMiddleware(Middleware):
                 self._audit("DENY", name, args, self._reload_error)
                 raise ToolError(f"Blocked by policy [reload_error]: {self._reload_error}")
 
-            orders_today, seen_keys = self._scan_audit()
+            orders_today, orders_last_minute, seen_keys = self._scan_audit()
+            session_age_hours = self._current_session_age_hours()
             side = self.evaluator.extract_side(args)
             ticker = self.evaluator.extract_ticker(args) or ""
             held_qty: Decimal | None = None
@@ -353,6 +386,8 @@ class TradingPolicyMiddleware(Middleware):
                 name,
                 args,
                 orders_today=orders_today,
+                orders_last_minute=orders_last_minute,
+                session_age_hours=session_age_hours,
                 seen_idempotency_keys=seen_keys,
                 enforce_price_band=False,
                 held_quantity=held_qty,
@@ -380,6 +415,8 @@ class TradingPolicyMiddleware(Middleware):
                     name,
                     args,
                     orders_today=orders_today,
+                    orders_last_minute=orders_last_minute,
+                    session_age_hours=session_age_hours,
                     seen_idempotency_keys=seen_keys,
                     reference_price=ref_price,
                     enforce_price_band=True,
@@ -400,6 +437,8 @@ class TradingPolicyMiddleware(Middleware):
                     name,
                     args,
                     orders_today=orders_today,
+                    orders_last_minute=orders_last_minute,
+                    session_age_hours=session_age_hours,
                     seen_idempotency_keys=seen_keys,
                     reference_price=ref_price,
                 )
@@ -416,7 +455,13 @@ class TradingPolicyMiddleware(Middleware):
                 decision = pre
 
             self._audit(decision.code, name, args, decision.reason, extra=extra)
-            return await call_next(context)
+            try:
+                return await call_next(context)
+            except Exception as exc:
+                err_txt = str(exc).lower()
+                if any(tok in err_txt for tok in ("401", "403", "unauthorized", "session expired")):
+                    self._audit("DENY", name, args, "upstream_nordnet_auth_or_12h_session_expired")
+                raise
 
 
 def create_guarded_proxy(

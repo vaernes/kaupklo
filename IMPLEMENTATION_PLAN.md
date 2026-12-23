@@ -1,6 +1,6 @@
 # NordClaw — Implementation Plan & Cutover Checklist
 
-**Current release:** `0.4.0-beta.1` — All engineering phases (1–6, 4B) and P0/P1/P1-2 safety, fee-model, shadow-lifecycle, multi-exchange, knowledge-archive, and GUI usability fixes are complete and verified offline (`ruff check src tests packaging` + `pytest -q`).
+**Current release:** `1.0.0-beta.1` — All engineering phases (1–6, 4B), Official Nordnet MCP Beta guardrails & schema inspector, multi-exchange & FTS5 knowledge archive, and P0/P1/P1-2 safety fixes are complete and verified offline (`ruff check src tests packaging` + `pytest -q`).
 
 ## Completed Engineering Phases
 
