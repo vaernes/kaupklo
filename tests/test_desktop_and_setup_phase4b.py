@@ -209,4 +209,4 @@ def test_packaging_artifacts_and_ci_workflow_valid() -> None:
     workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
     matrix = workflow["jobs"]["build"]["strategy"]["matrix"]["include"]
     oses = {entry["os"] for entry in matrix}
-    assert oses == {"ubuntu-latest", "windows-latest", "macos-latest"}
+    assert oses == {"ubuntu-24.04", "windows-latest", "macos-latest"}

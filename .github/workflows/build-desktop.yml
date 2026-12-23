@@ -76,7 +76,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             platform: linux-x64
             archive_format: tar.gz
           - os: windows-latest
@@ -122,6 +122,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          libpy=$(find dist/nordclaw/_internal -maxdepth 1 -name "libpython*.so*" | head -n 1)
+          echo "Checking $libpy for x86-64-v3 BMI2 (rorx) instructions..."
+          rorx_count=$(objdump -d "$libpy" | grep -c 'rorx' || true)
+          echo "rorx count: $rorx_count"
+          test "$rorx_count" -eq 0
           dist/nordclaw/nordclaw --help
       - name: Upload bundle archive artifact
         uses: actions/upload-artifact@v4

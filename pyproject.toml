@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nordclaw"
-version = "1.0.0b3"
+version = "1.0.0b4"
 description = "NordClaw: self-hosted OpenClaw-style stock workbench with ICM memory, Honest Outcome Ledger, guarded and direct LLM execution modes, and fail-closed FastMCP broker proxy."
 readme = "README.md"
 license = "GPL-3.0-only"
