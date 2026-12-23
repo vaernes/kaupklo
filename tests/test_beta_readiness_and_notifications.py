@@ -423,7 +423,7 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
     )
 
     _, cur_ver = read_pyproject_version(REPO_ROOT)
-    assert cur_ver == "1.0.0-beta.1"
+    assert cur_ver == "1.0.0-beta.2"
 
     script_path = REPO_ROOT / "packaging" / "build_desktop.py"
     spec = importlib.util.spec_from_file_location("nordclaw_build_desktop", script_path)
@@ -434,7 +434,7 @@ def test_desktop_release_workflow_packager_and_readme_links(tmp_path: Path) -> N
     write_sha256_sums = build_desktop_mod.write_sha256_sums
 
     # Version & git-hash ID rules
-    assert pep440_to_semver("1.0.0b1") == "1.0.0-beta.1"
+    assert pep440_to_semver("1.0.0b2") == "1.0.0-beta.2"
     assert pep440_to_semver("1.0.0rc1") == "1.0.0-rc.1"
     assert pep440_to_semver("1.2.3") == "1.2.3"
     assert format_build_id(cur_ver, "b1f5144") == f"{cur_ver}+b1f5144"
