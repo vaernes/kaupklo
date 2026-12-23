@@ -9,7 +9,7 @@ NordClaw is designed around **fail-closed brokerage isolation** because real cap
 | Version | Supported | Notes |
 |---|---|---|
 | `1.0.x-beta` (`master`) | Yes | Active release branch targeting Official Nordnet MCP Beta |
-| `< 1.0.0-beta.4` | No | Upgrade to the latest `1.0.x` release |
+| `< 1.0.0-beta.5` | No | Upgrade to the latest `1.0.x` release |
 
 ---
 

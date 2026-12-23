@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import multiprocessing
 import os
 import signal
 import sys
@@ -77,6 +78,7 @@ def _run_launcher(home_dir: Path | None, gateway_port: int | None, open_browser:
 
 
 def main(argv: list[str] | None = None) -> None:
+    multiprocessing.freeze_support()
     parser = argparse.ArgumentParser(description="NordClaw Desktop App & Sidecar Runner")
     parser.add_argument(
         "--role",
